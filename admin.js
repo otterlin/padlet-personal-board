@@ -22,9 +22,35 @@ const COLOR_NAMES = {
   purple: '薰衣草紫'
 };
 
+const DEFAULT_CATEGORIES = [
+  { name: '生命教育月未來信', icon: '💌' },
+  { name: '靈感筆記', icon: '💡' },
+  { name: '作品分享', icon: '🖼️' },
+  { name: '好站連結', icon: '🔗' },
+  { name: '待辦事項', icon: '📌' },
+  { name: '心情隨筆', icon: '💬' }
+];
+
+function parseCategoriesList(raw) {
+  if (!raw) return DEFAULT_CATEGORIES.map(c => ({ ...c }));
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr
+        .map(item => {
+          if (typeof item === 'string') return { name: item.trim(), icon: '🏷️' };
+          return { name: String(item.name || '').trim(), icon: String(item.icon || '🏷️').trim() || '🏷️' };
+        })
+        .filter(item => item.name);
+    }
+  } catch (e) {}
+  return DEFAULT_CATEGORIES.map(c => ({ ...c }));
+}
+
 const state = {
   gasUrl: localStorage.getItem(STORAGE_KEYS.GAS_URL) || DEFAULT_GAS_URL,
   posts: [],
+  categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
   selectedIds: new Set(),
   searchQuery: '',
   statusFilter: 'all',
@@ -51,10 +77,17 @@ const els = {
   logoutBtn: document.getElementById('logoutBtn'),
   adminDbBadge: document.getElementById('adminDbBadge'),
   navPendingBadge: document.getElementById('navPendingBadge'),
+  navCatCountBadge: document.getElementById('navCatCountBadge'),
   sectionTitle: document.getElementById('sectionTitle'),
   adminRefreshBtn: document.getElementById('adminRefreshBtn'),
   adminNewPostBtn: document.getElementById('adminNewPostBtn'),
   adminLoadingBar: document.getElementById('adminLoadingBar'),
+  // Category Manager
+  addCategoryForm: document.getElementById('addCategoryForm'),
+  newCatIcon: document.getElementById('newCatIcon'),
+  newCatName: document.getElementById('newCatName'),
+  resetCategoriesBtn: document.getElementById('resetCategoriesBtn'),
+  adminCategoriesList: document.getElementById('adminCategoriesList'),
   // KPIs
   kpiTotalPosts: document.getElementById('kpiTotalPosts'),
   kpiPendingPosts: document.getElementById('kpiPendingPosts'),
@@ -124,6 +157,7 @@ function initAdmin() {
   bindAuthEvents();
   bindNavigationEvents();
   bindTableEvents();
+  bindCategoryEvents();
   bindSettingsAndDbEvents();
 
   if (sessionStorage.getItem(STORAGE_KEYS.ADMIN_SESSION) === 'true') {
@@ -191,9 +225,13 @@ function loadLocalSettings() {
         requireApproval: parsed.requireApproval !== undefined ? parsed.requireApproval : false,
         allowComments: parsed.allowComments !== undefined ? parsed.allowComments : true
       };
+      if (parsed.categoriesJson) {
+        state.categories = parseCategoriesList(parsed.categoriesJson);
+      }
     }
   } catch (e) {}
   populateSettingsForm();
+  syncCategorySelects();
 }
 
 function populateSettingsForm() {
@@ -240,6 +278,9 @@ async function fetchAllData() {
         localStorage.setItem(STORAGE_KEYS.LOCAL_POSTS, JSON.stringify(state.posts));
         if (data.settings) {
           state.boardSettings = { ...state.boardSettings, ...data.settings };
+          if (data.settings.categoriesJson) {
+            state.categories = parseCategoriesList(data.settings.categoriesJson);
+          }
           saveMetaToLocal(state.boardSettings);
           populateSettingsForm();
         }
@@ -266,7 +307,8 @@ function saveMetaToLocal(s) {
     announcement: s.announcement,
     allowPosting: s.allowPosting,
     requireApproval: s.requireApproval,
-    allowComments: s.allowComments
+    allowComments: s.allowComments,
+    categoriesJson: JSON.stringify(state.categories)
   };
   localStorage.setItem(STORAGE_KEYS.BOARD_META, JSON.stringify(meta));
 }
@@ -277,9 +319,211 @@ function savePostsToLocal() {
 
 function refreshAllViews() {
   updateKPIs();
+  syncCategorySelects();
+  renderCategoriesManager();
   renderPostsTable();
   renderCommentsTable();
   renderAnalytics();
+}
+
+/**
+ * 同步更新後臺「分類篩選」與「編輯貼文」的下拉選單選項
+ */
+function syncCategorySelects(extraCategory = '') {
+  if (els.navCatCountBadge) {
+    els.navCatCountBadge.textContent = state.categories.length;
+  }
+
+  // 1. 貼文管理表格的篩選下拉
+  if (els.adminCategoryFilter) {
+    const prevVal = els.adminCategoryFilter.value || 'all';
+    els.adminCategoryFilter.innerHTML = '<option value="all">所有分類</option>';
+    state.categories.forEach(cat => {
+      const opt = document.createElement('option');
+      opt.value = cat.name;
+      opt.textContent = `${cat.icon} ${cat.name}`;
+      els.adminCategoryFilter.appendChild(opt);
+    });
+    const exists = prevVal === 'all' || state.categories.some(c => c.name === prevVal);
+    els.adminCategoryFilter.value = exists ? prevVal : 'all';
+  }
+
+  // 2. 編輯/新增貼文 Modal 的分類下拉
+  if (els.editCategory) {
+    const prevEditVal = els.editCategory.value;
+    els.editCategory.innerHTML = '';
+    state.categories.forEach(cat => {
+      const opt = document.createElement('option');
+      opt.value = cat.name;
+      opt.textContent = `${cat.icon} ${cat.name}`;
+      els.editCategory.appendChild(opt);
+    });
+    if (extraCategory && !state.categories.some(c => c.name === extraCategory)) {
+      const opt = document.createElement('option');
+      opt.value = extraCategory;
+      opt.textContent = `🏷️ ${extraCategory}`;
+      els.editCategory.appendChild(opt);
+    }
+    if (extraCategory) {
+      els.editCategory.value = extraCategory;
+    } else if (prevEditVal && state.categories.some(c => c.name === prevEditVal)) {
+      els.editCategory.value = prevEditVal;
+    }
+  }
+}
+
+/**
+ * 儲存並同步自訂分類標籤至 Google Sheet (Settings -> categoriesJson)
+ */
+async function persistCategories(toastMsg) {
+  saveMetaToLocal(state.boardSettings);
+  syncCategorySelects();
+  renderCategoriesManager();
+
+  if (state.gasUrl) {
+    setLoading(true);
+    try {
+      await sendGasPost({
+        action: 'save_settings',
+        settings: {
+          categoriesJson: JSON.stringify(state.categories)
+        }
+      });
+      showToast(toastMsg || '✅ 分類標籤已儲存並同步至雲端！');
+    } catch (err) {
+      console.warn('標籤同步失敗:', err);
+      showToast('⚠️ 已儲存於本機，但雲端同步失敗');
+    } finally {
+      setLoading(false);
+    }
+  } else {
+    showToast(toastMsg || '✅ 分類標籤已儲存！');
+  }
+}
+
+/**
+ * 渲染分類標籤管理列表
+ */
+function renderCategoriesManager() {
+  if (!els.adminCategoriesList) return;
+  els.adminCategoriesList.innerHTML = '';
+
+  if (state.categories.length === 0) {
+    els.adminCategoriesList.innerHTML = '<p class="text-muted">目前尚無標籤，請從上方新增。</p>';
+    return;
+  }
+
+  state.categories.forEach((cat, idx) => {
+    const postCount = state.posts.filter(p => p.category === cat.name).length;
+    const item = document.createElement('div');
+    item.className = 'admin-cat-item';
+    item.innerHTML = `
+      <div class="admin-cat-left">
+        <span class="admin-cat-order">#${idx + 1}</span>
+        <span class="admin-cat-icon">${escapeHtml(cat.icon)}</span>
+        <div class="admin-cat-info">
+          <strong>${escapeHtml(cat.name)}</strong>
+          <small>目前共有 ${postCount} 則貼文使用此標籤</small>
+        </div>
+      </div>
+      <div class="admin-cat-actions">
+        <button type="button" class="btn-action" data-act="up" title="往上移" ${idx === 0 ? 'disabled' : ''}>⬆️</button>
+        <button type="button" class="btn-action" data-act="down" title="往下移" ${idx === state.categories.length - 1 ? 'disabled' : ''}>⬇️</button>
+        <button type="button" class="btn-action" data-act="edit" title="修改名稱或圖示">✏️</button>
+        <button type="button" class="btn-action" data-act="delete" title="移除此標籤">🗑️</button>
+      </div>
+    `;
+
+    item.querySelector('[data-act="up"]').addEventListener('click', () => {
+      if (idx <= 0) return;
+      const tmp = state.categories[idx - 1];
+      state.categories[idx - 1] = state.categories[idx];
+      state.categories[idx] = tmp;
+      persistCategories('⬆️ 已調整標籤排序並同步！');
+    });
+
+    item.querySelector('[data-act="down"]').addEventListener('click', () => {
+      if (idx >= state.categories.length - 1) return;
+      const tmp = state.categories[idx + 1];
+      state.categories[idx + 1] = state.categories[idx];
+      state.categories[idx] = tmp;
+      persistCategories('⬇️ 已調整標籤排序並同步！');
+    });
+
+    item.querySelector('[data-act="edit"]').addEventListener('click', () => {
+      const nextName = prompt('請輸入新的標籤名稱：', cat.name);
+      if (nextName === null) return;
+      const trimmedName = nextName.trim();
+      if (!trimmedName) {
+        showToast('⚠️ 標籤名稱不可空白');
+        return;
+      }
+      if (trimmedName !== cat.name && state.categories.some(c => c.name === trimmedName)) {
+        showToast('⚠️ 已經存在相同名稱的標籤');
+        return;
+      }
+      const nextIcon = prompt('請輸入新的圖示 Emoji：', cat.icon);
+      if (nextIcon === null) return;
+      state.categories[idx] = {
+        name: trimmedName,
+        icon: nextIcon.trim() || '🏷️'
+      };
+      persistCategories(`✅ 已更新標籤「${trimmedName}」並同步！`);
+    });
+
+    item.querySelector('[data-act="delete"]').addEventListener('click', () => {
+      if (state.categories.length <= 1) {
+        showToast('⚠️ 至少需保留一個分類標籤');
+        return;
+      }
+      if (!confirm(`確定要移除「${cat.icon} ${cat.name}」標籤嗎？\n（原有貼文不會被刪除，仍會在「全部」顯示）`)) {
+        return;
+      }
+      state.categories.splice(idx, 1);
+      persistCategories(`🗑️ 已移除標籤「${cat.name}」並同步！`);
+    });
+
+    els.adminCategoriesList.appendChild(item);
+  });
+}
+
+function bindCategoryEvents() {
+  if (!els.addCategoryForm) return;
+
+  // 快速點選 Emoji 帶入輸入框
+  document.querySelectorAll('.emoji-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      els.newCatIcon.value = btn.dataset.emoji || '🏷️';
+      els.newCatName.focus();
+    });
+  });
+
+  // 新增自訂標籤
+  els.addCategoryForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const icon = (els.newCatIcon.value || '').trim() || '🏷️';
+    const name = (els.newCatName.value || '').trim();
+    if (!name) {
+      showToast('⚠️ 請輸入新標籤名稱');
+      return;
+    }
+    if (state.categories.some(c => c.name === name)) {
+      showToast(`⚠️ 標籤「${name}」已經存在囉！`);
+      return;
+    }
+    state.categories.push({ name, icon });
+    els.newCatName.value = '';
+    persistCategories(`🎉 已新增標籤「${icon} ${name}」並同步至前台！`);
+  });
+
+  // 還原預設標籤
+  if (els.resetCategoriesBtn) {
+    els.resetCategoriesBtn.addEventListener('click', () => {
+      if (!confirm('確定要還原為系統預設的 6 個標籤嗎？')) return;
+      state.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
+      persistCategories('↺ 已還原預設分類標籤並同步！');
+    });
+  }
 }
 
 function updateKPIs() {
@@ -657,7 +901,7 @@ function openEditModal(post = null) {
     els.editPostId.value = post.id;
     els.editAuthor.value = post.author || '';
     els.editStatus.value = post.status || 'approved';
-    els.editCategory.value = post.category || '靈感筆記';
+    syncCategorySelects(post.category || '靈感筆記');
     els.editColor.value = post.color || 'white';
     els.editTitle.value = post.title || '';
     els.editContent.value = post.content || '';
@@ -692,6 +936,7 @@ function openEditModal(post = null) {
 function bindNavigationEvents() {
   const titles = {
     posts: '📋 貼文審核與管理',
+    categories: '🏷️ 分類標籤管理',
     comments: '💬 留言互動管理',
     analytics: '📊 數據統計分析',
     settings: '⚙️ 牆面與權限設定',
