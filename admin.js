@@ -338,7 +338,14 @@ function renderPostsTable() {
     if (st === 'hidden') statusBadgeHtml = '<span class="status-pill status-hidden">👁️‍🗨️ 已隱藏</span>';
 
     let thumbHtml = '<span class="no-media">無附件</span>';
-    if (post.imageUrl) {
+    const hasVideo = Boolean(
+      post.videoUrl ||
+        (post.imageUrl && /(drive\.google\.com\/file\/d\/|youtube\.com|youtu\.be|\.(mp4|webm|mov))/i.test(post.imageUrl))
+    );
+    if (hasVideo) {
+      const vLink = post.videoUrl || post.imageUrl;
+      thumbHtml = `<a href="${escapeHtml(vLink)}" target="_blank" class="table-link-chip" style="background:#fce7f3;color:#be185d;">🎬 影片↗</a>`;
+    } else if (post.imageUrl) {
       thumbHtml = `<img src="${escapeHtml(post.imageUrl)}" class="table-thumb" alt="預覽" />`;
     } else if (post.linkUrl) {
       thumbHtml = `<a href="${escapeHtml(post.linkUrl)}" target="_blank" class="table-link-chip">🔗 連結↗</a>`;
@@ -655,6 +662,8 @@ function openEditModal(post = null) {
     els.editTitle.value = post.title || '';
     els.editContent.value = post.content || '';
     els.editImageUrl.value = post.imageUrl || '';
+    const editVideoUrlEl = document.getElementById('editVideoUrl');
+    if (editVideoUrlEl) editVideoUrlEl.value = post.videoUrl || '';
     els.editLinkUrl.value = post.linkUrl || '';
     els.editLinkTitle.value = post.linkTitle || '';
     els.editLikes.value = Number(post.likes || 0);
@@ -669,6 +678,8 @@ function openEditModal(post = null) {
     els.editTitle.value = '';
     els.editContent.value = '';
     els.editImageUrl.value = '';
+    const editVideoUrlEl = document.getElementById('editVideoUrl');
+    if (editVideoUrlEl) editVideoUrlEl.value = '';
     els.editLinkUrl.value = '';
     els.editLinkTitle.value = '';
     els.editLikes.value = 0;
@@ -775,6 +786,7 @@ function bindTableEvents() {
   els.editPostForm.addEventListener('submit', async e => {
     e.preventDefault();
     const id = els.editPostId.value;
+    const editVideoUrlEl = document.getElementById('editVideoUrl');
     const payloadData = {
       author: els.editAuthor.value.trim() || '管理員',
       status: els.editStatus.value,
@@ -783,6 +795,7 @@ function bindTableEvents() {
       title: els.editTitle.value.trim(),
       content: els.editContent.value.trim(),
       imageUrl: state.editUploadedBase64 || els.editImageUrl.value.trim(),
+      videoUrl: editVideoUrlEl ? editVideoUrlEl.value.trim() : '',
       linkUrl: els.editLinkUrl.value.trim(),
       linkTitle: els.editLinkTitle.value.trim(),
       likes: Number(els.editLikes.value || 0),
@@ -925,7 +938,7 @@ function bindSettingsAndDbEvents() {
 
   // 匯出 CSV (含 BOM 支援 Excel 中文顯示)
   els.exportCsvBtn.addEventListener('click', () => {
-    const headers = ['ID', '狀態', '作者', '分類', '標題', '內容', '圖片網址', '外部連結', '連結標題', '顏色', '愛心數', '置頂', '留言數', '建立時間'];
+    const headers = ['ID', '狀態', '作者', '分類', '標題', '內容', '圖片網址', '影片網址', '外部連結', '連結標題', '顏色', '愛心數', '置頂', '留言數', '建立時間'];
     const rows = state.posts.map(p => [
       p.id,
       p.status || 'approved',
@@ -934,6 +947,7 @@ function bindSettingsAndDbEvents() {
       p.title || '',
       (p.content || '').replace(/\r?\n/g, ' '),
       p.imageUrl || '',
+      p.videoUrl || '',
       p.linkUrl || '',
       p.linkTitle || '',
       p.color || 'white',
