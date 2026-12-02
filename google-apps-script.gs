@@ -267,14 +267,68 @@ function doPost(e) {
     const sheet = getOrCreateSheet();
     const settings = getBoardSettings();
 
-    // 1. 新增貼文 (支援圖片與影片上傳)
+    // 0. 初始化 Google Drive 大檔續傳工作階段 (支援最高 100MB 影片由瀏覽器直傳 Google Drive)
+    if (action === 'init_resumable_upload') {
+      const folder = getUploadFolder();
+      const safeName = payload.fileName || ('padlet_vid_' + new Date().getTime() + '.mp4');
+      const mimeType = payload.mimeType || 'video/mp4';
+      const fileSize = Number(payload.fileSize || 0);
+      const origin = String(payload.origin || '');
+
+      const headers = {
+        'Authorization': 'Bearer ' + ScriptApp.getOAuthToken(),
+        'X-Upload-Content-Type': mimeType
+      };
+      if (fileSize > 0) {
+        headers['X-Upload-Content-Length'] = String(fileSize);
+      }
+      if (origin && (origin.indexOf('http://') === 0 || origin.indexOf('https://') === 0)) {
+        headers['Origin'] = origin;
+      }
+
+      const initRes = UrlFetchApp.fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
+        {
+          method: 'post',
+          contentType: 'application/json; charset=UTF-8',
+          headers: headers,
+          payload: JSON.stringify({
+            name: safeName,
+            mimeType: mimeType,
+            parents: [folder.getId()]
+          }),
+          muteHttpExceptions: true
+        }
+      );
+
+      const code = initRes.getResponseCode();
+      const resHeaders = initRes.getAllHeaders();
+      const uploadUrl = resHeaders['Location'] || resHeaders['location'] || '';
+
+      if (code >= 200 && code < 300 && uploadUrl) {
+        return jsonResponse({ status: 'ok', uploadUrl: uploadUrl });
+      }
+      return jsonResponse({
+        status: 'error',
+        message: '初始化 Google Drive 影片續傳失敗 (HTTP ' + code + '): ' + initRes.getContentText()
+      });
+    }
+
+    // 1. 新增貼文 (支援圖片與最高 100MB 影片上傳)
     if (action === 'create') {
       const id = payload.id || ('post_' + new Date().getTime() + '_' + Math.floor(Math.random() * 1000));
       let imageUrl = payload.imageUrl || '';
       let videoUrl = payload.videoUrl || '';
 
-      // 若有上傳影片檔案，存入 Google Drive 並取得嵌入播放網址
-      if (payload.videoBase64) {
+      // 若是透過 100MB 續傳直傳至 Google Drive 的影片，設定公開檢視權限並產生嵌入播放網址
+      if (payload.driveVideoFileId) {
+        try {
+          const uploadedFile = DriveApp.getFileById(String(payload.driveVideoFileId));
+          uploadedFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (permErr) {}
+        videoUrl = 'https://drive.google.com/file/d/' + String(payload.driveVideoFileId) + '/preview';
+      } else if (payload.videoBase64) {
+        // 小型影片 Base64 上傳向下相容
         videoUrl = saveBase64MediaToDrive(
           payload.videoBase64,
           payload.videoName,
