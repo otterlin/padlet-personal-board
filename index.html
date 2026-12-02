@@ -37,6 +37,9 @@
         <button class="bg-dot" data-bg="bg-grid" title="極簡方格"></button>
       </div>
 
+      <button class="btn btn-future" id="writeFutureLetterTopBtn" title="撰寫生命教育月未來信">
+        💌 <span>寫未來信</span>
+      </button>
       <button class="btn btn-icon" id="playModeBtn" title="進入全螢幕簡報播放模式">
         ▶️ <span>播放模式</span>
       </button>
@@ -62,6 +65,7 @@
   <section class="filter-bar">
     <div class="category-tabs" id="categoryTabs">
       <button class="cat-tab active" data-category="all">全部 (<span id="countAll">0</span>)</button>
+      <button class="cat-tab cat-tab-future" data-category="生命教育月未來信">💌 生命教育月未來信</button>
       <button class="cat-tab" data-category="靈感筆記">💡 靈感筆記</button>
       <button class="cat-tab" data-category="作品分享">🖼️ 作品分享</button>
       <button class="cat-tab" data-category="好站連結">🔗 好站連結</button>
@@ -85,6 +89,18 @@
 
   <!-- 塗鴉牆主畫布 -->
   <main class="board-canvas" id="boardCanvas">
+    <!-- 生命教育月未來信專屬主題橫幅 (切換至未來信分類時顯示) -->
+    <div class="future-letter-hero hidden" id="futureLetterHero">
+      <div class="future-hero-content">
+        <div class="future-hero-icon">💌</div>
+        <div>
+          <h2>2026 生命教育月・給未來的自己一封信</h2>
+          <p>把此刻的心情、夢想、感謝，或一段給未來自己的影片封存成時光信箋，寄給未來的自己吧！</p>
+        </div>
+      </div>
+      <button type="button" class="btn btn-future" id="heroWriteLetterBtn">✍️ 撰寫我的未來信</button>
+    </div>
+
     <div class="masonry-grid" id="postsContainer">
       <!-- 由 JS 動態渲染卡片 -->
     </div>
@@ -119,6 +135,7 @@
           <div class="form-group">
             <label for="postCategory">🏷️ 分類標籤</label>
             <select id="postCategory">
+              <option value="生命教育月未來信">💌 生命教育月未來信</option>
               <option value="靈感筆記">💡 靈感筆記</option>
               <option value="作品分享">🖼️ 作品分享</option>
               <option value="好站連結">🔗 好站連結</option>
@@ -128,37 +145,72 @@
           </div>
         </div>
 
-        <div class="form-group">
-          <label for="postTitle">📝 標題 <span class="sub-label">(選填，留空將自動截取內容或圖片檔名)</span></label>
-          <input type="text" id="postTitle" placeholder="輸入醒目的標題（或直接上傳圖片/寫內容即自動發布）..." maxlength="80" />
+        <!-- 生命教育月未來信專屬信封設定 (選取未來信分類時顯示) -->
+        <div class="future-letter-box hidden" id="futureLetterBox">
+          <div class="future-box-header">
+            <span>📮 生命教育月・時光未來信箋</span>
+            <small>選擇快速引導句，或自由寫下給未來的話</small>
+          </div>
+          <div class="form-row two-cols">
+            <div class="form-group" style="margin-bottom: 10px;">
+              <label for="futureRecipient">✉️ 致未來的誰</label>
+              <input type="text" id="futureRecipient" placeholder="例如：致 2027 年的自己、致畢業後的我" maxlength="40" />
+            </div>
+            <div class="form-group" style="margin-bottom: 10px;">
+              <label for="futureOpenDate">📅 預計開啟日期 (選填)</label>
+              <input type="date" id="futureOpenDate" />
+            </div>
+          </div>
+          <div class="future-prompts">
+            <span class="prompt-label">✨ 寫信靈感：</span>
+            <button type="button" class="prompt-chip" data-template="親愛的未來的我：\n\n在 2026 生命教育月這一天，我想告訴你，現在的我正努力朝著夢想前進。希望看到這封信的你，依然保有這份熱忱與勇氣！\n\n現在最想完成的三件事：\n1. \n2. \n3. ">🌱 給一年後的自己</button>
+            <button type="button" class="prompt-chip" data-template="親愛的自己：\n\n謝謝你在這段時間裡沒有放棄，勇敢面對每一個挑戰。無論未來遇到什麼困難，請記得你一直都很棒，身邊也有許多關心你的人！">💖 感謝現在的自己</button>
+            <button type="button" class="prompt-chip" data-template="致未來的我：\n\n這是我對生命的期許與願望清單：\n🌟 學會一項新技能：\n🌟 好好陪伴重要的人：\n🌟 成為更溫柔堅強的大人！">🌟 生命願望清單</button>
+          </div>
         </div>
 
         <div class="form-group">
-          <label for="postContent">💬 留言內容</label>
-          <textarea id="postContent" rows="4" placeholder="寫下你的想法、筆記或說明..."></textarea>
+          <label for="postTitle">📝 標題 <span class="sub-label">(選填，留空將自動截取內容或檔案名稱)</span></label>
+          <input type="text" id="postTitle" placeholder="輸入醒目的標題（或直接上傳圖片/影片/寫內容）..." maxlength="80" />
         </div>
 
-        <!-- 圖片上傳區塊 (支援檔案上傳、拖曳、剪貼簿貼上或圖片網址) -->
         <div class="form-group">
-          <label>🖼️ 附加圖片 <span class="sub-label">(支援上傳照片、Ctrl+V 貼上截圖，或輸入圖片網址)</span></label>
+          <label for="postContent">💬 留言 / 信件內容</label>
+          <textarea id="postContent" rows="4" placeholder="寫下你的想法、筆記、心得，或給未來的自己的一段話..."></textarea>
+        </div>
+
+        <!-- 圖片與影片上傳區塊 (支援圖片、影片檔案上傳、拖曳、剪貼簿貼上或媒體網址) -->
+        <div class="form-group">
+          <label>🖼️ / 🎬 附加圖片或影片 <span class="sub-label">(支援上傳照片、MP4/WebM/MOV 影片檔、Ctrl+V 貼上截圖，或貼上網址)</span></label>
           <div class="media-tabs">
-            <button type="button" class="media-tab active" data-tab="upload">📁 上傳圖片檔案</button>
-            <button type="button" class="media-tab" data-tab="url">🌐 貼上圖片網址</button>
+            <button type="button" class="media-tab active" data-tab="upload">📁 上傳圖片 / 影片檔</button>
+            <button type="button" class="media-tab" data-tab="videoUrl">🎬 影片網址 (YouTube/Drive)</button>
+            <button type="button" class="media-tab" data-tab="url">🌐 圖片網址</button>
           </div>
 
           <div class="media-panel" id="uploadPanel">
             <div class="drop-zone" id="dropZone">
-              <input type="file" id="imageFileInput" accept="image/*" hidden />
+              <input type="file" id="imageFileInput" accept="image/*,video/*" hidden />
               <div class="drop-zone-content" id="dropZonePrompt">
-                <span class="drop-icon">📷</span>
-                <p>點擊選擇圖片、拖曳圖片至此，或直接按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 貼上截圖</p>
-                <span class="drop-hint">系統會自動壓縮優化並上傳圖片</span>
+                <span class="drop-icon">📷 🎬</span>
+                <p>點擊選擇圖片或影片檔、拖曳檔案至此，或按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 貼上截圖</p>
+                <span class="drop-hint">支援 JPG / PNG / GIF 圖片與 MP4 / WebM / MOV 影片（建議 25MB 以內）</span>
               </div>
               <div class="image-preview-wrap hidden" id="imagePreviewWrap">
                 <img id="imagePreview" src="" alt="圖片預覽" />
-                <button type="button" class="remove-img-btn" id="removeImgBtn" title="移除圖片">&times;</button>
+                <button type="button" class="remove-img-btn" id="removeImgBtn" title="移除檔案">&times;</button>
+              </div>
+              <div class="video-preview-wrap hidden" id="videoPreviewWrap">
+                <video id="videoPreview" controls playsinline muted></video>
+                <div class="video-file-meta" id="videoFileMeta"></div>
+                <button type="button" class="remove-img-btn" id="removeVideoBtn" title="移除影片">&times;</button>
               </div>
             </div>
+          </div>
+
+          <div class="media-panel hidden" id="videoUrlPanel">
+            <input type="url" id="postVideoUrl" placeholder="貼上 YouTube、Google Drive 影片連結，或 .mp4 影片網址" />
+            <span class="drop-hint" style="display:block; margin-top:5px;">💡 若影片超過 25MB，可先上傳至 YouTube 或 Google Drive 再貼上連結</span>
           </div>
 
           <div class="media-panel hidden" id="urlPanel">
