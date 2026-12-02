@@ -975,10 +975,17 @@ async function handleCreatePost(e) {
             els.videoUploadProgressText.textContent = '✅ 影片上傳完成！正在寫入塗鴉牆資料...';
           }
         } else {
-          // 尚未更新新版 Apps Script 時的自動相容處理
+          // 判斷是「舊版 Apps Script 未更新」還是「新版授權/API 錯誤」
+          const initErrMsg = (initRes && initRes.message) || '';
+          const isOldBackend = !initErrMsg || initErrMsg.includes('找不到該貼文 ID') || initErrMsg.includes('未知的操作');
+
+          if (!isOldBackend) {
+            throw new Error(initErrMsg);
+          }
+
           if (videoFile.size > 25 * 1024 * 1024) {
             throw new Error(
-              '此影片超過 25 MB，請管理員先至「後臺管理 → 🗄️ Google Sheet 資料庫」複製最新版 Apps Script 並重新部署「新版本」，即可啟用最高 500 MB 影片直傳功能！'
+              '目前連線的 Apps Script 仍是舊版本！請管理員到 Apps Script 貼上最新 v3.0 程式碼後，點「部署 → 管理部署作業 → ✏️編輯 → 版本務必改選『新版本』→ 部署」（若改用新增部署，記得把新網址貼回後臺儲存）！'
             );
           }
           if (els.videoUploadProgressText) {
