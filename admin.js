@@ -69,11 +69,18 @@ const state = {
   categoryFilter: 'all',
   editUploadedBase64: '',
   editUploadedName: '',
+  bannerUploadedBase64: '',
+  bannerUploadedSmallBase64: '',
+  bannerUploadedName: '',
   boardSettings: {
     boardTitle: '我的個人靈感塗鴉牆',
     boardSubtitle: '隨時記錄靈感、分享圖片與好站連結',
+    boardAvatar: '🎨',
     boardBg: 'bg-cork',
     announcement: '',
+    bannerImageUrl: '',
+    bannerLink: '',
+    bannerHeight: '260px',
     allowPosting: true,
     requireApproval: false,
     allowComments: true
@@ -126,9 +133,17 @@ const els = {
   // Settings form
   boardSettingsForm: document.getElementById('boardSettingsForm'),
   cfgBoardTitle: document.getElementById('cfgBoardTitle'),
+  cfgBoardAvatar: document.getElementById('cfgBoardAvatar'),
   cfgBoardBg: document.getElementById('cfgBoardBg'),
   cfgBoardSubtitle: document.getElementById('cfgBoardSubtitle'),
   cfgAnnouncement: document.getElementById('cfgAnnouncement'),
+  cfgBannerPreviewWrap: document.getElementById('cfgBannerPreviewWrap'),
+  cfgBannerPreview: document.getElementById('cfgBannerPreview'),
+  cfgClearBannerBtn: document.getElementById('cfgClearBannerBtn'),
+  cfgBannerFile: document.getElementById('cfgBannerFile'),
+  cfgBannerHeight: document.getElementById('cfgBannerHeight'),
+  cfgBannerUrl: document.getElementById('cfgBannerUrl'),
+  cfgBannerLink: document.getElementById('cfgBannerLink'),
   cfgAllowPosting: document.getElementById('cfgAllowPosting'),
   cfgRequireApproval: document.getElementById('cfgRequireApproval'),
   cfgAllowComments: document.getElementById('cfgAllowComments'),
@@ -232,8 +247,12 @@ function loadLocalSettings() {
         ...state.boardSettings,
         boardTitle: parsed.title || state.boardSettings.boardTitle,
         boardSubtitle: parsed.subtitle || state.boardSettings.boardSubtitle,
+        boardAvatar: parsed.boardAvatar || state.boardSettings.boardAvatar || '🎨',
         boardBg: parsed.bg || state.boardSettings.boardBg,
         announcement: parsed.announcement || '',
+        bannerImageUrl: parsed.bannerImageUrl || '',
+        bannerLink: parsed.bannerLink || '',
+        bannerHeight: parsed.bannerHeight || '260px',
         allowPosting: parsed.allowPosting !== undefined ? parsed.allowPosting : true,
         requireApproval: parsed.requireApproval !== undefined ? parsed.requireApproval : false,
         allowComments: parsed.allowComments !== undefined ? parsed.allowComments : true
@@ -250,12 +269,28 @@ function loadLocalSettings() {
 function populateSettingsForm() {
   const s = state.boardSettings;
   els.cfgBoardTitle.value = s.boardTitle || '';
+  if (els.cfgBoardAvatar) els.cfgBoardAvatar.value = s.boardAvatar || '🎨';
   els.cfgBoardSubtitle.value = s.boardSubtitle || '';
   els.cfgBoardBg.value = s.boardBg || 'bg-cork';
   els.cfgAnnouncement.value = s.announcement || '';
+  if (els.cfgBannerUrl) els.cfgBannerUrl.value = s.bannerImageUrl || '';
+  if (els.cfgBannerLink) els.cfgBannerLink.value = s.bannerLink || '';
+  if (els.cfgBannerHeight) els.cfgBannerHeight.value = s.bannerHeight || '260px';
+  updateBannerPreviewUI(s.bannerImageUrl || '');
   els.cfgAllowPosting.checked = Boolean(s.allowPosting);
   els.cfgRequireApproval.checked = Boolean(s.requireApproval);
   els.cfgAllowComments.checked = Boolean(s.allowComments);
+}
+
+function updateBannerPreviewUI(url) {
+  if (!els.cfgBannerPreviewWrap || !els.cfgBannerPreview) return;
+  if (url && url.trim()) {
+    els.cfgBannerPreview.src = url.trim();
+    els.cfgBannerPreviewWrap.classList.remove('hidden');
+  } else {
+    els.cfgBannerPreview.src = '';
+    els.cfgBannerPreviewWrap.classList.add('hidden');
+  }
 }
 
 function setLoading(loading) {
@@ -316,8 +351,12 @@ function saveMetaToLocal(s) {
   const meta = {
     title: s.boardTitle,
     subtitle: s.boardSubtitle,
+    boardAvatar: s.boardAvatar || '🎨',
     bg: s.boardBg,
     announcement: s.announcement,
+    bannerImageUrl: s.bannerImageUrl || '',
+    bannerLink: s.bannerLink || '',
+    bannerHeight: s.bannerHeight || '260px',
     allowPosting: s.allowPosting,
     requireApproval: s.requireApproval,
     allowComments: s.allowComments,
@@ -1149,14 +1188,104 @@ function bindTableEvents() {
 }
 
 function bindSettingsAndDbEvents() {
+  // 廣告牆圖片上傳與自動壓縮預覽
+  if (els.cfgBannerFile) {
+    els.cfgBannerFile.addEventListener('change', e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file || !file.type.startsWith('image/')) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const img = new Image();
+        img.onload = () => {
+          // 1. 高畫質版本 (1600px) 供新版 Apps Script 存入 Google Drive
+          const maxW = 1600;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxW) {
+            h = Math.round((h * maxW) / w);
+            w = maxW;
+          }
+          const c1 = document.createElement('canvas');
+          c1.width = w;
+          c1.height = h;
+          c1.getContext('2d').drawImage(img, 0, 0, w, h);
+          const hdBase64 = c1.toDataURL('image/jpeg', 0.85);
+
+          // 2. 輕量備援版本 (< 44,000 chars) 向下相容舊版 Apps Script 直接寫入 Settings 儲存格
+          let sw = Math.min(960, img.width);
+          let sh = Math.round((img.height * sw) / img.width);
+          const c2 = document.createElement('canvas');
+          c2.width = sw;
+          c2.height = sh;
+          c2.getContext('2d').drawImage(img, 0, 0, sw, sh);
+          let smallBase64 = c2.toDataURL('image/jpeg', 0.72);
+          if (smallBase64.length > 44000) {
+            smallBase64 = c2.toDataURL('image/jpeg', 0.5);
+          }
+
+          state.bannerUploadedBase64 = hdBase64;
+          state.bannerUploadedSmallBase64 = smallBase64;
+          state.bannerUploadedName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+          if (els.cfgBannerUrl) els.cfgBannerUrl.value = '(已選擇新上傳廣告牆圖片，按下下方「儲存牆面設定」即套用)';
+          updateBannerPreviewUI(hdBase64);
+          showToast('🖼️ 廣告牆圖片已載入，請點選「💾 儲存牆面設定」套用！');
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // 輸入廣告牆網址即時預覽
+  if (els.cfgBannerUrl) {
+    els.cfgBannerUrl.addEventListener('input', () => {
+      state.bannerUploadedBase64 = '';
+      state.bannerUploadedSmallBase64 = '';
+      updateBannerPreviewUI(els.cfgBannerUrl.value.trim());
+    });
+  }
+
+  // 清除廣告牆圖片
+  if (els.cfgClearBannerBtn) {
+    els.cfgClearBannerBtn.addEventListener('click', () => {
+      state.bannerUploadedBase64 = '';
+      state.bannerUploadedSmallBase64 = '';
+      if (els.cfgBannerFile) els.cfgBannerFile.value = '';
+      if (els.cfgBannerUrl) els.cfgBannerUrl.value = '';
+      updateBannerPreviewUI('');
+      showToast('已清除廣告牆圖片，請按「💾 儲存牆面設定」套用');
+    });
+  }
+
+  // 精選廣告牆範例圖案快捷按鈕
+  document.querySelectorAll('.banner-preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const presetUrl = btn.dataset.url || '';
+      state.bannerUploadedBase64 = '';
+      state.bannerUploadedSmallBase64 = '';
+      if (els.cfgBannerFile) els.cfgBannerFile.value = '';
+      if (els.cfgBannerUrl) els.cfgBannerUrl.value = presetUrl;
+      updateBannerPreviewUI(presetUrl);
+      showToast(presetUrl ? '✨ 已套用精選廣告牆預覽，請按「💾 儲存牆面設定」' : '已設為關閉廣告牆，請按「💾 儲存牆面設定」');
+    });
+  });
+
   // 儲存牆面設定
   els.boardSettingsForm.addEventListener('submit', async e => {
     e.preventDefault();
+    const rawBannerUrl = els.cfgBannerUrl ? els.cfgBannerUrl.value.trim() : '';
+    const isUploadedPending = Boolean(state.bannerUploadedBase64);
+    const cleanUrl = isUploadedPending ? state.bannerUploadedSmallBase64 : rawBannerUrl;
+
     state.boardSettings = {
       boardTitle: els.cfgBoardTitle.value.trim() || '我的個人靈感塗鴉牆',
+      boardAvatar: (els.cfgBoardAvatar && els.cfgBoardAvatar.value.trim()) || '🎨',
       boardSubtitle: els.cfgBoardSubtitle.value.trim(),
       boardBg: els.cfgBoardBg.value,
       announcement: els.cfgAnnouncement.value.trim(),
+      bannerImageUrl: cleanUrl,
+      bannerLink: els.cfgBannerLink ? els.cfgBannerLink.value.trim() : '',
+      bannerHeight: els.cfgBannerHeight ? els.cfgBannerHeight.value : '260px',
       allowPosting: els.cfgAllowPosting.checked,
       requireApproval: els.cfgRequireApproval.checked,
       allowComments: els.cfgAllowComments.checked
@@ -1171,17 +1300,36 @@ function bindSettingsAndDbEvents() {
     saveMetaToLocal(state.boardSettings);
 
     if (state.gasUrl) {
+      setLoading(true);
       try {
-        await sendGasPost({
+        const res = await sendGasPost({
           action: 'save_settings',
-          settings: state.boardSettings
+          settings: {
+            ...state.boardSettings,
+            categoriesJson: JSON.stringify(state.categories)
+          },
+          bannerImageBase64: isUploadedPending ? state.bannerUploadedBase64 : '',
+          bannerImageName: state.bannerUploadedName || '',
+          bannerImageMimeType: 'image/jpeg'
         });
-        showToast('✅ 牆面設定已儲存並同步至 Google Sheet！');
+        if (res && res.status === 'ok' && res.settings) {
+          state.boardSettings = { ...state.boardSettings, ...res.settings };
+          saveMetaToLocal(state.boardSettings);
+          populateSettingsForm();
+        }
+        state.bannerUploadedBase64 = '';
+        state.bannerUploadedSmallBase64 = '';
+        if (els.cfgBannerFile) els.cfgBannerFile.value = '';
+        showToast('✅ 牆面與廣告牆設定已儲存並同步至雲端！');
       } catch (err) {
         showToast('✅ 牆面設定已儲存於本機');
+      } finally {
+        setLoading(false);
       }
     } else {
-      showToast('✅ 牆面設定已儲存！');
+      state.bannerUploadedBase64 = '';
+      state.bannerUploadedSmallBase64 = '';
+      showToast('✅ 牆面與廣告牆設定已儲存！');
     }
   });
 
