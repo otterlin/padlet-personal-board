@@ -15,12 +15,12 @@ const STORAGE_KEYS = {
 };
 
 const DEFAULT_CATEGORIES = [
-  { name: '生命教育月未來信', icon: '💌' },
-  { name: '靈感筆記', icon: '💡' },
-  { name: '作品分享', icon: '🖼️' },
-  { name: '好站連結', icon: '🔗' },
-  { name: '待辦事項', icon: '📌' },
-  { name: '心情隨筆', icon: '💬' }
+  { name: '生命教育月未來信', icon: '💌', enableFutureLetter: true },
+  { name: '靈感筆記', icon: '💡', enableFutureLetter: false },
+  { name: '作品分享', icon: '🖼️', enableFutureLetter: false },
+  { name: '好站連結', icon: '🔗', enableFutureLetter: false },
+  { name: '待辦事項', icon: '📌', enableFutureLetter: false },
+  { name: '心情隨筆', icon: '💬', enableFutureLetter: false }
 ];
 
 function parseCategoriesList(raw) {
@@ -30,13 +30,36 @@ function parseCategoriesList(raw) {
     if (Array.isArray(arr) && arr.length > 0) {
       return arr
         .map(item => {
-          if (typeof item === 'string') return { name: item.trim(), icon: '🏷️' };
-          return { name: String(item.name || '').trim(), icon: String(item.icon || '🏷️').trim() || '🏷️' };
+          if (typeof item === 'string') {
+            const name = item.trim();
+            return { name, icon: '🏷️', enableFutureLetter: name === '生命教育月未來信' };
+          }
+          const name = String(item.name || '').trim();
+          const enableFutureLetter =
+            item.enableFutureLetter !== undefined
+              ? Boolean(item.enableFutureLetter)
+              : name === '生命教育月未來信';
+          return {
+            name,
+            icon: String(item.icon || '🏷️').trim() || '🏷️',
+            enableFutureLetter
+          };
         })
         .filter(item => item.name);
     }
   } catch (e) {}
   return DEFAULT_CATEGORIES.map(c => ({ ...c }));
+}
+
+function getCategoryConfig(catName) {
+  return state.categories.find(c => c.name === catName) || null;
+}
+
+function isFutureLetterCategory(catName) {
+  if (!catName || catName === 'all') return false;
+  const cfg = getCategoryConfig(catName);
+  if (cfg) return Boolean(cfg.enableFutureLetter);
+  return catName === '生命教育月未來信';
 }
 
 // 預設展示貼文 (當初次開啟且尚未連線至空白資料庫時顯示)
@@ -242,7 +265,7 @@ function renderCategoriesUI() {
     const tabsHtml = [
       `<button class="cat-tab ${state.currentCategory === 'all' ? 'active' : ''}" data-category="all">全部 (<span id="countAll">${totalVisible}</span>)</button>`,
       ...state.categories.map(cat => {
-        const isFuture = cat.name === '生命教育月未來信';
+        const isFuture = Boolean(cat.enableFutureLetter);
         const isActive = state.currentCategory === cat.name;
         return `<button class="cat-tab ${isFuture ? 'cat-tab-future' : ''} ${isActive ? 'active' : ''}" data-category="${escapeHtml(cat.name)}">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</button>`;
       })
@@ -535,9 +558,17 @@ function renderPosts() {
 
   els.countAll.textContent = sorted.length;
 
-  // 若切換到「生命教育月未來信」分類，顯示專屬主題橫幅
+  // 若切換到有開放「未來信」功能的分類標籤，顯示專屬主題橫幅
   if (els.futureLetterHero) {
-    els.futureLetterHero.classList.toggle('hidden', state.currentCategory !== '生命教育月未來信');
+    const showFutureHero = isFutureLetterCategory(state.currentCategory);
+    els.futureLetterHero.classList.toggle('hidden', !showFutureHero);
+    if (showFutureHero) {
+      const cfg = getCategoryConfig(state.currentCategory);
+      const heroIcon = document.getElementById('futureHeroIcon');
+      const heroTitle = document.getElementById('futureHeroTitle');
+      if (heroIcon) heroIcon.textContent = (cfg && cfg.icon) || '💌';
+      if (heroTitle) heroTitle.textContent = `${state.currentCategory}・給未來的自己一封信`;
+    }
   }
 
   // 篩選分類與關鍵字
@@ -576,7 +607,7 @@ function createCardElement(post) {
   const colorClass = `color-${post.color || 'white'}`;
   const { imageUrl, videoUrl } = resolvePostMedia(post);
   const hasMediaClass = imageUrl || videoUrl ? 'has-image has-media' : '';
-  const isFutureLetter = post.category === '生命教育月未來信';
+  const isFutureLetter = isFutureLetterCategory(post.category);
   const futureClass = isFutureLetter ? 'future-letter-card' : '';
   article.className = `padlet-card ${colorClass} ${hasMediaClass} ${futureClass}`.trim();
   article.dataset.id = post.id;
@@ -623,7 +654,7 @@ function createCardElement(post) {
   if (isFutureLetter) {
     const stamp = document.createElement('div');
     stamp.className = 'future-stamp-bar';
-    stamp.textContent = '📮 2026 生命教育月・時光未來信箋';
+    stamp.textContent = `📮 ${post.category}・時光未來信箋`;
     body.appendChild(stamp);
   }
 
@@ -765,10 +796,11 @@ async function handleCreatePost(e) {
   const linkTitle = els.postLinkTitle.value.trim();
   const pinned = els.postPinned.checked;
 
-  // 若為生命教育月未來信，將收件對象與預計開啟日期整齊寫入信件開頭
+  // 若此標籤有開放未來信功能，將收件對象與預計開啟日期整齊寫入信件開頭
   let futureRecipient = '';
   let futureOpenDate = '';
-  if (category === '生命教育月未來信') {
+  const isFutureCat = isFutureLetterCategory(category);
+  if (isFutureCat) {
     futureRecipient = els.futureRecipient ? els.futureRecipient.value.trim() : '';
     futureOpenDate = els.futureOpenDate ? els.futureOpenDate.value.trim() : '';
     const headerLines = [];
@@ -801,7 +833,7 @@ async function handleCreatePost(e) {
   // 若未填寫標題，自動依據未來信收件人、內容、連結或檔案名稱產生標題
   let title = els.postTitle.value.trim();
   if (!title) {
-    if (category === '生命教育月未來信' && futureRecipient) {
+    if (isFutureCat && futureRecipient) {
       title = `💌 ${futureRecipient}`;
     } else if (content) {
       title = content.split('\n')[0].slice(0, 32);
@@ -952,7 +984,7 @@ async function handleCreatePost(e) {
             ? '⏳ 貼文已送出，待管理員於後臺審核通過後即會公開顯示！'
             : videoFile
               ? '🎬 影片與貼文已成功上傳並發布！'
-              : category === '生命教育月未來信'
+              : isFutureCat
                 ? '💌 你的未來信已成功封存並張貼上牆！'
                 : '✅ 貼文已成功發布！'
         );
@@ -1264,7 +1296,7 @@ function clearUploadedImage() {
 
 function toggleFutureLetterBox() {
   if (!els.futureLetterBox) return;
-  const isFuture = els.postCategory.value === '生命教育月未來信';
+  const isFuture = isFutureLetterCategory(els.postCategory.value);
   els.futureLetterBox.classList.toggle('hidden', !isFuture);
   if (isFuture && els.futureOpenDate && !els.futureOpenDate.value) {
     const nextYear = new Date();
@@ -1274,7 +1306,7 @@ function toggleFutureLetterBox() {
 }
 
 /**
- * 開啟與關閉新增貼文 Modal (可指定預設分類，例如快速開啟「生命教育月未來信」)
+ * 開啟與關閉新增貼文 Modal (可指定預設分類)
  */
 function openNewPostModal(presetCategory = null) {
   const lastAuthor = localStorage.getItem(STORAGE_KEYS.LAST_AUTHOR) || '';
@@ -1286,14 +1318,14 @@ function openNewPostModal(presetCategory = null) {
     els.postCategory.value = state.currentCategory;
   }
 
-  if (els.postCategory.value === '生命教育月未來信') {
+  if (isFutureLetterCategory(els.postCategory.value)) {
     selectColorSwatch('pink');
   }
   toggleFutureLetterBox();
 
   els.postModal.classList.remove('hidden');
   setTimeout(() => {
-    if (els.postCategory.value === '生命教育月未來信' && els.futureRecipient) {
+    if (isFutureLetterCategory(els.postCategory.value) && els.futureRecipient) {
       els.futureRecipient.focus();
     } else {
       els.postTitle.focus();
@@ -1407,7 +1439,7 @@ function renderCurrentSlide() {
   const formattedTime = formatRelativeTime(post.createdAt);
   const { imageUrl, videoUrl } = resolvePostMedia(post);
   const hasMedia = Boolean(imageUrl || videoUrl);
-  const isFutureLetter = post.category === '生命教育月未來信';
+  const isFutureLetter = isFutureLetterCategory(post.category);
   const comments = Array.isArray(post.comments) ? post.comments : [];
 
   let linkHtml = '';
@@ -1462,7 +1494,7 @@ function renderCurrentSlide() {
             <span class="slide-category-badge">${post.pinned ? '📌 ' : ''}${escapeHtml(post.category || '一般')}</span>
           </div>
 
-          ${isFutureLetter ? `<div class="future-stamp-bar">📮 2026 生命教育月・時光未來信箋</div>` : ''}
+          ${isFutureLetter ? `<div class="future-stamp-bar">📮 ${escapeHtml(post.category)}・時光未來信箋</div>` : ''}
           <h2 class="slide-title">${escapeHtml(post.title || '')}</h2>
           ${post.content ? `<div class="slide-text">${escapeHtml(post.content)}</div>` : ''}
           ${linkHtml}
@@ -1627,13 +1659,10 @@ function bindEvents() {
     });
   });
 
-  // 開啟新增貼文視窗 (右上按鈕、寫未來信按鈕、FAB、空狀態按鈕、雙擊畫布)
+  // 開啟新增貼文視窗 (右上按鈕、主題橫幅按鈕、FAB、空狀態按鈕、雙擊畫布)
   els.newPostTopBtn.addEventListener('click', () => openNewPostModal());
-  if (els.writeFutureLetterTopBtn) {
-    els.writeFutureLetterTopBtn.addEventListener('click', () => openNewPostModal('生命教育月未來信'));
-  }
   if (els.heroWriteLetterBtn) {
-    els.heroWriteLetterBtn.addEventListener('click', () => openNewPostModal('生命教育月未來信'));
+    els.heroWriteLetterBtn.addEventListener('click', () => openNewPostModal(state.currentCategory));
   }
   els.fabAddBtn.addEventListener('click', () => openNewPostModal());
   els.emptyAddBtn.addEventListener('click', () => openNewPostModal());
@@ -1643,10 +1672,10 @@ function bindEvents() {
     }
   });
 
-  // 切換分類時動態顯示/隱藏生命教育月未來信設定區塊
+  // 切換分類時動態顯示/隱藏未來信設定區塊
   els.postCategory.addEventListener('change', () => {
     toggleFutureLetterBox();
-    if (els.postCategory.value === '生命教育月未來信') {
+    if (isFutureLetterCategory(els.postCategory.value)) {
       selectColorSwatch('pink');
     }
   });
