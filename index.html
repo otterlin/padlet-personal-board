@@ -37,9 +37,6 @@
         <button class="bg-dot" data-bg="bg-grid" title="極簡方格"></button>
       </div>
 
-      <button class="btn btn-future" id="writeFutureLetterTopBtn" title="撰寫生命教育月未來信">
-        💌 <span>寫未來信</span>
-      </button>
       <button class="btn btn-icon" id="playModeBtn" title="進入全螢幕簡報播放模式">
         ▶️ <span>播放模式</span>
       </button>
@@ -89,12 +86,12 @@
 
   <!-- 塗鴉牆主畫布 -->
   <main class="board-canvas" id="boardCanvas">
-    <!-- 生命教育月未來信專屬主題橫幅 (切換至未來信分類時顯示) -->
+    <!-- 未來信專屬主題橫幅 (切換至已開放未來信功能的分類標籤時顯示) -->
     <div class="future-letter-hero hidden" id="futureLetterHero">
       <div class="future-hero-content">
-        <div class="future-hero-icon">💌</div>
+        <div class="future-hero-icon" id="futureHeroIcon">💌</div>
         <div>
-          <h2>2026 生命教育月・給未來的自己一封信</h2>
+          <h2 id="futureHeroTitle">生命教育月未來信・給未來的自己一封信</h2>
           <p>把此刻的心情、夢想、感謝，或一段給未來自己的影片封存成時光信箋，寄給未來的自己吧！</p>
         </div>
       </div>
