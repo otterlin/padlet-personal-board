@@ -1347,8 +1347,14 @@ function bindSettingsAndDbEvents() {
       const res = await fetch(url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now());
       const data = await res.json();
       if (data && data.status === 'ok') {
-        els.adminGasTestMsg.style.color = '#16a34a';
-        els.adminGasTestMsg.textContent = `✅ 連線成功！試算表目前共有 ${data.posts.length} 則貼文`;
+        const ver = data.version || '舊版 (v1/v2)';
+        if (data.version === '3.0') {
+          els.adminGasTestMsg.style.color = '#16a34a';
+          els.adminGasTestMsg.textContent = `✅ 連線成功！後端版本 v${ver}（已啟用 500MB 影片直傳），目前共有 ${data.posts.length} 則貼文`;
+        } else {
+          els.adminGasTestMsg.style.color = '#d97706';
+          els.adminGasTestMsg.textContent = `⚠️ 連線成功（共有 ${data.posts.length} 則貼文），但偵測到後端仍為 ${ver}！請在 Apps Script 貼上新版後，點「部署 → 管理部署作業 → ✏️編輯 → 版本選『新版本』→ 部署」才會啟用 500MB 影片直傳！`;
+        }
       } else {
         throw new Error('回應異常');
       }
@@ -1436,13 +1442,18 @@ function bindSettingsAndDbEvents() {
     reader.readAsText(file);
   });
 
-  // 一鍵複製 .gs 程式碼
+  // 一鍵複製最新版 .gs 程式碼 (強制略過瀏覽器快取)
   els.adminCopyGasBtn.addEventListener('click', async () => {
     try {
-      const res = await fetch('google-apps-script.gs');
+      const res = await fetch('google-apps-script.gs?_t=' + Date.now(), { cache: 'no-store' });
       const code = await res.text();
       await navigator.clipboard.writeText(code);
-      showToast('📋 已複製最新版 google-apps-script.gs 程式碼！');
+      const hasV3 = code.includes('init_resumable_upload');
+      showToast(
+        hasV3
+          ? '📋 已複製最新 v3.0 程式碼（支援 500MB 影片直傳）！請至 Apps Script 貼上並選「管理部署作業 → 新版本」部署'
+          : '📋 已複製 google-apps-script.gs 程式碼！'
+      );
     } catch (e) {
       showToast('請直接開啟專案內的 google-apps-script.gs 複製');
     }
