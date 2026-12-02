@@ -267,7 +267,7 @@ function doPost(e) {
     const sheet = getOrCreateSheet();
     const settings = getBoardSettings();
 
-    // 0. 初始化 Google Drive 大檔續傳工作階段 (支援最高 100MB 影片由瀏覽器直傳 Google Drive)
+    // 0. 初始化 Google Drive 大檔續傳工作階段 (支援最高 500MB 影片由瀏覽器分塊直傳 Google Drive)
     if (action === 'init_resumable_upload') {
       const folder = getUploadFolder();
       const safeName = payload.fileName || ('padlet_vid_' + new Date().getTime() + '.mp4');
