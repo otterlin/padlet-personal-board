@@ -160,7 +160,6 @@ const els = {
   refreshBtn: document.getElementById('refreshBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   newPostTopBtn: document.getElementById('newPostTopBtn'),
-  writeFutureLetterTopBtn: document.getElementById('writeFutureLetterTopBtn'),
   futureLetterHero: document.getElementById('futureLetterHero'),
   heroWriteLetterBtn: document.getElementById('heroWriteLetterBtn'),
   fabAddBtn: document.getElementById('fabAddBtn'),
