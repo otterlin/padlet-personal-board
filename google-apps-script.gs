@@ -1,11 +1,11 @@
 /**
- * Padlet 個人塗鴉牆 & 後臺管理系統 - Google Apps Script 後端 (資料庫 + Google Drive 圖片儲存)
+ * Padlet 個人塗鴉牆 & 後臺管理系統 - Google Apps Script 後端 (資料庫 + Google Drive 圖片與影片儲存)
  *
  * 【安裝與部署步驟】
  * 1. 建立一個新的 Google 試算表 (Google Sheet)。
  * 2. 點選上方選單「擴充功能」>「Apps Script」。
  * 3. 將此檔案的所有程式碼貼上並取代原本的 Code.gs 內容，按 Ctrl+S 儲存。
- * 4. (選填) 可在下方 ADMIN_PASSWORD 設定雲端管理員密碼 (預設 "1234")。
+ * 4. (選填) 可在下方 DEFAULT_ADMIN_PIN 設定雲端管理員密碼 (預設 "1234")。
  * 5. 點選右上角「部署」>「新增部署作業」(若已部署過，點選「管理部署作業」> 編輯 > 版本選「新版本」)：
  *    - 選取類型：「網頁應用程式 (Web App)」
  *    - 執行身分：「我 (Me)」
@@ -16,7 +16,7 @@
 const SHEET_NAME = 'Posts';
 const SETTINGS_SHEET_NAME = 'Settings';
 const DRIVE_FOLDER_ID = ''; // 可填入特定 Google Drive 資料夾 ID，留空則自動建立
-const AUTO_FOLDER_NAME = 'Padlet_塗鴉牆圖片';
+const AUTO_FOLDER_NAME = 'Padlet_塗鴉牆媒體庫';
 const DEFAULT_ADMIN_PIN = '1234'; // 預設管理員密碼，可透過後臺或在此修改
 
 /**
@@ -41,16 +41,20 @@ function getOrCreateSheet() {
       'pinned',
       'commentsJson',
       'createdAt',
-      'status' // 'approved' | 'pending' | 'hidden'
+      'status',   // 'approved' | 'pending' | 'hidden'
+      'videoUrl'  // 影片連結或 Google Drive 預覽嵌入網址
     ];
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#f3f4f6');
   } else {
-    // 確保第 14 欄 status 存在 (向下相容舊版試算表)
+    // 確保第 14 欄 status 與第 15 欄 videoUrl 存在 (向下相容舊版試算表)
     const lastCol = sheet.getLastColumn();
     if (lastCol < 14) {
       sheet.getRange(1, 14).setValue('status').setFontWeight('bold').setBackground('#f3f4f6');
+    }
+    if (lastCol < 15) {
+      sheet.getRange(1, 15).setValue('videoUrl').setFontWeight('bold').setBackground('#f3f4f6');
     }
   }
   return sheet;
@@ -67,7 +71,7 @@ function getOrCreateSettingsSheet() {
     const defaultSettings = [
       ['key', 'value'],
       ['boardTitle', '我的個人靈感塗鴉牆'],
-      ['boardSubtitle', '隨時記錄靈感、分享圖片與好站連結'],
+      ['boardSubtitle', '隨時記錄靈感、分享圖片、影片與生命教育月未來信'],
       ['boardBg', 'bg-cork'],
       ['requireApproval', 'false'],
       ['allowPosting', 'true'],
@@ -87,7 +91,7 @@ function getBoardSettings() {
   const lastRow = sheet.getLastRow();
   const settings = {
     boardTitle: '我的個人靈感塗鴉牆',
-    boardSubtitle: '隨時記錄靈感、分享圖片與好站連結',
+    boardSubtitle: '隨時記錄靈感、分享圖片、影片與生命教育月未來信',
     boardBg: 'bg-cork',
     requireApproval: false,
     allowPosting: true,
@@ -99,7 +103,7 @@ function getBoardSettings() {
   for (let i = 0; i < rows.length; i++) {
     const k = String(rows[i][0]);
     const v = rows[i][1];
-    if (k === 'adminPin') continue; // 不將密碼暴露給一般 GET
+    if (k === 'adminPin') continue;
     if (k === 'requireApproval' || k === 'allowPosting' || k === 'allowComments') {
       settings[k] = (v === true || v === 'true' || v === 'TRUE');
     } else if (k) {
@@ -132,13 +136,18 @@ function saveBoardSettings(newSettings) {
 }
 
 /**
- * 取得或建立存放圖片的 Google Drive 資料夾
+ * 取得或建立存放圖片與影片的 Google Drive 資料夾
  */
 function getUploadFolder() {
   if (DRIVE_FOLDER_ID) {
     try {
       return DriveApp.getFolderById(DRIVE_FOLDER_ID);
     } catch (e) {}
+  }
+  // 優先相容舊資料夾名稱，若無則使用新名稱
+  const legacyFolders = DriveApp.getFoldersByName('Padlet_塗鴉牆圖片');
+  if (legacyFolders.hasNext()) {
+    return legacyFolders.next();
   }
   const folders = DriveApp.getFoldersByName(AUTO_FOLDER_NAME);
   if (folders.hasNext()) {
@@ -150,9 +159,9 @@ function getUploadFolder() {
 }
 
 /**
- * 將 Base64 圖片儲存至 Google Drive 並回傳公開顯示網址
+ * 將 Base64 圖片或影片儲存至 Google Drive 並回傳公開顯示/嵌入網址
  */
-function saveBase64ImageToDrive(base64Data, fileName, mimeType) {
+function saveBase64MediaToDrive(base64Data, fileName, mimeType) {
   if (!base64Data) return '';
   if (base64Data.indexOf('http://') === 0 || base64Data.indexOf('https://') === 0) {
     return base64Data;
@@ -171,15 +180,25 @@ function saveBase64ImageToDrive(base64Data, fileName, mimeType) {
     }
   }
 
+  const isVideo = detectedMime.indexOf('video/') === 0;
   const decoded = Utilities.base64Decode(rawBase64);
-  const safeName = fileName || ('padlet_img_' + new Date().getTime() + '.jpg');
+  const defaultExt = isVideo ? '.mp4' : '.jpg';
+  const safeName = fileName || ('padlet_' + (isVideo ? 'vid_' : 'img_') + new Date().getTime() + defaultExt);
   const blob = Utilities.newBlob(decoded, detectedMime, safeName);
 
   const folder = getUploadFolder();
   const file = folder.createFile(blob);
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
+  if (isVideo) {
+    // 影片使用 Google Drive 官方嵌入播放網址
+    return 'https://drive.google.com/file/d/' + file.getId() + '/preview';
+  }
   return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1200';
+}
+
+function saveBase64ImageToDrive(base64Data, fileName, mimeType) {
+  return saveBase64MediaToDrive(base64Data, fileName, mimeType);
 }
 
 /**
@@ -194,7 +213,7 @@ function doGet(e) {
       return jsonResponse({ status: 'ok', posts: [], settings: settings });
     }
 
-    const numCols = Math.max(14, sheet.getLastColumn());
+    const numCols = Math.max(15, sheet.getLastColumn());
     const data = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
     const posts = [];
 
@@ -221,7 +240,8 @@ function doGet(e) {
         pinned: row[10] === true || row[10] === 'TRUE' || row[10] === 'true',
         comments: comments,
         createdAt: String(row[12] || new Date().toISOString()),
-        status: String(row[13] || 'approved')
+        status: String(row[13] || 'approved'),
+        videoUrl: String(row[14] || '')
       });
     }
 
@@ -247,17 +267,30 @@ function doPost(e) {
     const sheet = getOrCreateSheet();
     const settings = getBoardSettings();
 
-    // 1. 新增貼文
+    // 1. 新增貼文 (支援圖片與影片上傳)
     if (action === 'create') {
       const id = payload.id || ('post_' + new Date().getTime() + '_' + Math.floor(Math.random() * 1000));
       let imageUrl = payload.imageUrl || '';
+      let videoUrl = payload.videoUrl || '';
 
-      if (payload.imageBase64) {
-        imageUrl = saveBase64ImageToDrive(
+      // 若有上傳影片檔案，存入 Google Drive 並取得嵌入播放網址
+      if (payload.videoBase64) {
+        videoUrl = saveBase64MediaToDrive(
+          payload.videoBase64,
+          payload.videoName,
+          payload.videoMimeType || 'video/mp4'
+        );
+      }
+
+      // 若有上傳圖片檔案（排除向下相容的 videoFallback），存入 Google Drive
+      if (payload.imageBase64 && !payload.isVideoFallback) {
+        imageUrl = saveBase64MediaToDrive(
           payload.imageBase64,
           payload.imageName,
-          payload.imageMimeType
+          payload.imageMimeType || 'image/jpeg'
         );
+      } else if (payload.isVideoFallback) {
+        imageUrl = '';
       }
 
       const initialStatus = payload.status || (settings.requireApproval ? 'pending' : 'approved');
@@ -276,7 +309,8 @@ function doPost(e) {
         pinned: Boolean(payload.pinned),
         comments: Array.isArray(payload.comments) ? payload.comments : [],
         createdAt: now,
-        status: initialStatus
+        status: initialStatus,
+        videoUrl: videoUrl
       };
 
       sheet.appendRow([
@@ -293,7 +327,8 @@ function doPost(e) {
         newPost.pinned,
         JSON.stringify(newPost.comments),
         newPost.createdAt,
-        newPost.status
+        newPost.status,
+        newPost.videoUrl
       ]);
 
       return jsonResponse({ status: 'ok', post: newPost });
@@ -312,7 +347,6 @@ function doPost(e) {
       let deletedCount = 0;
       if (lastRow > 1 && idsToDelete.length > 0) {
         const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-        // 由下往上刪除避免列號位移
         for (let i = ids.length - 1; i >= 0; i--) {
           if (idsToDelete.indexOf(String(ids[i][0])) !== -1) {
             sheet.deleteRow(i + 2);
@@ -323,7 +357,7 @@ function doPost(e) {
       return jsonResponse({ status: 'ok', deletedCount: deletedCount });
     }
 
-    // 4. 後臺批次更新狀態 (審核通過 / 隱藏 / 置頂)
+    // 4. 後臺批次更新狀態 (審核通過 / 隱藏)
     if (action === 'batch_status') {
       const idsToUpdate = Array.isArray(payload.ids) ? payload.ids.map(String) : [];
       const targetStatus = payload.status || 'approved';
@@ -351,9 +385,15 @@ function doPost(e) {
     // 5. 後臺完整編輯貼文
     if (action === 'update') {
       let imageUrl = payload.imageUrl !== undefined ? payload.imageUrl : sheet.getRange(rowIndex, 5).getValue();
-      if (payload.imageBase64) {
-        imageUrl = saveBase64ImageToDrive(payload.imageBase64, payload.imageName, payload.imageMimeType);
+      let videoUrl = payload.videoUrl !== undefined ? payload.videoUrl : sheet.getRange(rowIndex, 15).getValue();
+
+      if (payload.videoBase64) {
+        videoUrl = saveBase64MediaToDrive(payload.videoBase64, payload.videoName, payload.videoMimeType || 'video/mp4');
       }
+      if (payload.imageBase64 && !payload.isVideoFallback) {
+        imageUrl = saveBase64MediaToDrive(payload.imageBase64, payload.imageName, payload.imageMimeType || 'image/jpeg');
+      }
+
       if (payload.author !== undefined) sheet.getRange(rowIndex, 2).setValue(payload.author);
       if (payload.title !== undefined) sheet.getRange(rowIndex, 3).setValue(payload.title);
       if (payload.content !== undefined) sheet.getRange(rowIndex, 4).setValue(payload.content);
@@ -366,8 +406,9 @@ function doPost(e) {
       if (payload.pinned !== undefined) sheet.getRange(rowIndex, 11).setValue(Boolean(payload.pinned));
       if (payload.comments !== undefined) sheet.getRange(rowIndex, 12).setValue(JSON.stringify(payload.comments));
       if (payload.status !== undefined) sheet.getRange(rowIndex, 14).setValue(payload.status);
+      sheet.getRange(rowIndex, 15).setValue(videoUrl);
 
-      return jsonResponse({ status: 'ok', id: targetId, imageUrl: imageUrl });
+      return jsonResponse({ status: 'ok', id: targetId, imageUrl: imageUrl, videoUrl: videoUrl });
     }
 
     // 6. 後臺刪除單則留言
