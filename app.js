@@ -72,10 +72,14 @@ const state = {
   currentCategory: 'all',
   searchQuery: '',
   selectedColor: 'white',
-  mediaMode: 'upload', // 'upload' | 'url'
+  mediaMode: 'upload', // 'upload' | 'videoUrl' | 'url'
   uploadedImageBase64: '',
   uploadedImageName: '',
   uploadedImageMime: '',
+  uploadedVideoBase64: '',
+  uploadedVideoName: '',
+  uploadedVideoMime: '',
+  uploadedVideoObjectUrl: '',
   likedPostIds: new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.LIKED_IDS) || '[]')),
   boardSettings: {
     allowPosting: true,
@@ -106,6 +110,9 @@ const els = {
   refreshBtn: document.getElementById('refreshBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   newPostTopBtn: document.getElementById('newPostTopBtn'),
+  writeFutureLetterTopBtn: document.getElementById('writeFutureLetterTopBtn'),
+  futureLetterHero: document.getElementById('futureLetterHero'),
+  heroWriteLetterBtn: document.getElementById('heroWriteLetterBtn'),
   fabAddBtn: document.getElementById('fabAddBtn'),
   emptyAddBtn: document.getElementById('emptyAddBtn'),
   categoryTabs: document.getElementById('categoryTabs'),
@@ -121,9 +128,13 @@ const els = {
   postForm: document.getElementById('postForm'),
   postAuthor: document.getElementById('postAuthor'),
   postCategory: document.getElementById('postCategory'),
+  futureLetterBox: document.getElementById('futureLetterBox'),
+  futureRecipient: document.getElementById('futureRecipient'),
+  futureOpenDate: document.getElementById('futureOpenDate'),
   postTitle: document.getElementById('postTitle'),
   postContent: document.getElementById('postContent'),
   postImageUrl: document.getElementById('postImageUrl'),
+  postVideoUrl: document.getElementById('postVideoUrl'),
   postLinkUrl: document.getElementById('postLinkUrl'),
   postLinkTitle: document.getElementById('postLinkTitle'),
   postPinned: document.getElementById('postPinned'),
@@ -134,7 +145,12 @@ const els = {
   imagePreviewWrap: document.getElementById('imagePreviewWrap'),
   imagePreview: document.getElementById('imagePreview'),
   removeImgBtn: document.getElementById('removeImgBtn'),
+  videoPreviewWrap: document.getElementById('videoPreviewWrap'),
+  videoPreview: document.getElementById('videoPreview'),
+  videoFileMeta: document.getElementById('videoFileMeta'),
+  removeVideoBtn: document.getElementById('removeVideoBtn'),
   uploadPanel: document.getElementById('uploadPanel'),
+  videoUrlPanel: document.getElementById('videoUrlPanel'),
   urlPanel: document.getElementById('urlPanel'),
   colorPicker: document.getElementById('colorPicker'),
   // 設定 Modal
@@ -280,6 +296,103 @@ function setLoading(isLoading) {
   els.loadingBar.classList.toggle('hidden', !isLoading);
 }
 
+function safeSaveLocalPosts(posts) {
+  try {
+    // 避免超大 Base64 影片塞爆 LocalStorage 5MB 上限
+    const lightPosts = posts.map(p => ({
+      ...p,
+      videoUrl: p.videoUrl && p.videoUrl.startsWith('data:video/') ? '' : p.videoUrl
+    }));
+    localStorage.setItem(STORAGE_KEYS.LOCAL_POSTS, JSON.stringify(lightPosts));
+  } catch (err) {
+    console.warn('LocalStorage 空間不足，略過本機快取更新', err);
+  }
+}
+
+/**
+ * 影片網址偵測與解析工具 (支援 MP4/WebM/MOV、Google Drive 影片、YouTube)
+ */
+function isVideoMediaUrl(url) {
+  if (!url) return false;
+  const s = String(url).trim();
+  if (s.startsWith('data:video/') || s.startsWith('blob:')) return true;
+  if (/drive\.google\.com\/file\/d\/[^/]+\/(preview|view)/i.test(s)) return true;
+  if (/(youtube\.com\/(watch|shorts|embed)|youtu\.be\/)/i.test(s)) return true;
+  if (/\.(mp4|webm|mov|m4v|ogv|ogg)(\?|#|$)/i.test(s)) return true;
+  return false;
+}
+
+function getVideoEmbedInfo(rawUrl) {
+  const url = normalizeUrl(rawUrl);
+  if (!url) return null;
+
+  // YouTube
+  const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  if (ytMatch && ytMatch[1]) {
+    return {
+      type: 'iframe',
+      src: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0`
+    };
+  }
+
+  // Google Drive 分享或預覽連結
+  const driveMatch =
+    url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+    url.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+  if (driveMatch && driveMatch[1]) {
+    return {
+      type: 'iframe',
+      src: `https://drive.google.com/file/d/${driveMatch[1]}/preview`
+    };
+  }
+
+  return {
+    type: 'video',
+    src: url
+  };
+}
+
+function resolvePostMedia(post) {
+  let imageUrl = post.imageUrl || '';
+  let videoUrl = post.videoUrl || '';
+
+  if (!videoUrl && imageUrl && isVideoMediaUrl(imageUrl)) {
+    videoUrl = imageUrl;
+    imageUrl = '';
+  }
+  return { imageUrl, videoUrl };
+}
+
+function createVideoPlayerElement(videoUrl, isSlideshow = false) {
+  const info = getVideoEmbedInfo(videoUrl);
+  if (!info) return null;
+
+  if (info.type === 'iframe') {
+    const iframe = document.createElement('iframe');
+    iframe.src = info.src;
+    iframe.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+    iframe.allowFullscreen = true;
+    iframe.loading = 'lazy';
+    return iframe;
+  }
+
+  const video = document.createElement('video');
+  video.src = info.src;
+  video.controls = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+
+  if (isSlideshow) {
+    // 播放模式中開始播放影片時，自動暫停輪播倒數避免打斷觀看
+    video.addEventListener('play', () => {
+      if (state.slideshow.autoPlay) {
+        toggleSlideshowAutoPlay();
+      }
+    });
+  }
+  return video;
+}
+
 /**
  * 讀取貼文列表 (優先從 Google Sheet 讀取，若未設定則讀取 LocalStorage)
  */
@@ -351,6 +464,11 @@ function renderPosts() {
 
   els.countAll.textContent = sorted.length;
 
+  // 若切換到「生命教育月未來信」分類，顯示專屬主題橫幅
+  if (els.futureLetterHero) {
+    els.futureLetterHero.classList.toggle('hidden', state.currentCategory !== '生命教育月未來信');
+  }
+
   // 篩選分類與關鍵字
   const query = state.searchQuery.trim().toLowerCase();
   const filtered = sorted.filter(post => {
@@ -385,8 +503,11 @@ function renderPosts() {
 function createCardElement(post) {
   const article = document.createElement('article');
   const colorClass = `color-${post.color || 'white'}`;
-  const hasImgClass = post.imageUrl ? 'has-image' : '';
-  article.className = `padlet-card ${colorClass} ${hasImgClass}`.trim();
+  const { imageUrl, videoUrl } = resolvePostMedia(post);
+  const hasMediaClass = imageUrl || videoUrl ? 'has-image has-media' : '';
+  const isFutureLetter = post.category === '生命教育月未來信';
+  const futureClass = isFutureLetter ? 'future-letter-card' : '';
+  article.className = `padlet-card ${colorClass} ${hasMediaClass} ${futureClass}`.trim();
   article.dataset.id = post.id;
 
   const authorName = post.author || '匿名訪客';
@@ -428,6 +549,13 @@ function createCardElement(post) {
   const body = document.createElement('div');
   body.className = 'card-body';
 
+  if (isFutureLetter) {
+    const stamp = document.createElement('div');
+    stamp.className = 'future-stamp-bar';
+    stamp.textContent = '📮 2026 生命教育月・時光未來信箋';
+    body.appendChild(stamp);
+  }
+
   if (post.title) {
     const titleEl = document.createElement('h3');
     titleEl.className = 'card-title';
@@ -435,15 +563,26 @@ function createCardElement(post) {
     body.appendChild(titleEl);
   }
 
+  // 影片區塊
+  if (videoUrl) {
+    const videoWrap = document.createElement('div');
+    videoWrap.className = 'card-video-wrap';
+    const playerEl = createVideoPlayerElement(videoUrl, false);
+    if (playerEl) {
+      videoWrap.appendChild(playerEl);
+      body.appendChild(videoWrap);
+    }
+  }
+
   // 圖片區塊
-  if (post.imageUrl) {
+  if (imageUrl) {
     const imgWrap = document.createElement('div');
     imgWrap.className = 'card-image-wrap';
     const img = document.createElement('img');
-    img.src = post.imageUrl;
+    img.src = imageUrl;
     img.alt = post.title || '塗鴉牆圖片';
     img.loading = 'lazy';
-    imgWrap.addEventListener('click', () => openLightbox(post.imageUrl, post.title));
+    imgWrap.addEventListener('click', () => openLightbox(imageUrl, post.title));
     imgWrap.appendChild(img);
     body.appendChild(imgWrap);
   }
@@ -541,7 +680,7 @@ function createCardElement(post) {
 }
 
 /**
- * 新增貼文提交處理 (支援免審核直接發布、免填標題自動產生標題)
+ * 新增貼文提交處理 (支援免審核直接發布、免填標題自動產生標題、影片與圖片上傳、未來信箋格式化)
  */
 async function handleCreatePost(e) {
   if (e && e.preventDefault) e.preventDefault();
@@ -550,41 +689,70 @@ async function handleCreatePost(e) {
   localStorage.setItem(STORAGE_KEYS.LAST_AUTHOR, author);
 
   const category = els.postCategory.value;
-  const content = els.postContent.value.trim();
+  let content = els.postContent.value.trim();
   const linkUrl = els.postLinkUrl.value.trim();
   const linkTitle = els.postLinkTitle.value.trim();
   const pinned = els.postPinned.checked;
 
+  // 若為生命教育月未來信，將收件對象與預計開啟日期整齊寫入信件開頭
+  let futureRecipient = '';
+  let futureOpenDate = '';
+  if (category === '生命教育月未來信') {
+    futureRecipient = els.futureRecipient ? els.futureRecipient.value.trim() : '';
+    futureOpenDate = els.futureOpenDate ? els.futureOpenDate.value.trim() : '';
+    const headerLines = [];
+    if (futureRecipient) headerLines.push(`✉️ 收件對象：${futureRecipient}`);
+    if (futureOpenDate) headerLines.push(`⏳ 預計開啟日期：${futureOpenDate}`);
+    if (headerLines.length > 0) {
+      content = headerLines.join('\n') + (content ? '\n\n' + content : '');
+    }
+  }
+
   let imageUrl = '';
   let imageBase64 = '';
-  if (state.mediaMode === 'upload' && state.uploadedImageBase64) {
-    imageBase64 = state.uploadedImageBase64;
-    imageUrl = state.uploadedImageBase64; // 本機預覽或 fallback
+  let videoUrl = '';
+  let videoBase64 = '';
+
+  if (state.mediaMode === 'upload') {
+    if (state.uploadedVideoBase64) {
+      videoBase64 = state.uploadedVideoBase64;
+      videoUrl = state.uploadedVideoObjectUrl || state.uploadedVideoBase64;
+    } else if (state.uploadedImageBase64) {
+      imageBase64 = state.uploadedImageBase64;
+      imageUrl = state.uploadedImageBase64;
+    }
+  } else if (state.mediaMode === 'videoUrl' && els.postVideoUrl && els.postVideoUrl.value.trim()) {
+    videoUrl = normalizeUrl(els.postVideoUrl.value.trim());
   } else if (state.mediaMode === 'url' && els.postImageUrl.value.trim()) {
     imageUrl = els.postImageUrl.value.trim();
   }
 
-  // 若未填寫標題，自動依據內容、連結、圖片檔名或分類產生標題
+  // 若未填寫標題，自動依據未來信收件人、內容、連結或檔案名稱產生標題
   let title = els.postTitle.value.trim();
   if (!title) {
-    if (content) {
-      title = content.split('\n')[0].slice(0, 28);
+    if (category === '生命教育月未來信' && futureRecipient) {
+      title = `💌 ${futureRecipient}`;
+    } else if (content) {
+      title = content.split('\n')[0].slice(0, 32);
     } else if (linkTitle) {
       title = linkTitle;
+    } else if (state.uploadedVideoName) {
+      title = `🎬 ${state.uploadedVideoName.replace(/\.[^.]+$/, '')}`;
     } else if (state.uploadedImageName) {
       title = state.uploadedImageName.replace(/\.[^.]+$/, '');
+    } else if (videoUrl) {
+      title = `🎬 ${author} 的影片分享`;
     } else if (imageUrl) {
       title = `${author} 的圖片分享`;
     } else if (linkUrl) {
       title = `${author} 的連結分享`;
     } else {
-      showToast('請輸入內容、標題，或上傳一張圖片');
+      showToast('請輸入內容、標題，或上傳圖片／影片檔案');
       return;
     }
   }
 
   const tempId = 'post_' + Date.now();
-  // 預設自動直接公開 Po 文 (除非後臺明確開啟 requireApproval)
   const initialStatus = state.boardSettings.requireApproval === true ? 'pending' : 'approved';
   const newPost = {
     id: tempId,
@@ -592,6 +760,7 @@ async function handleCreatePost(e) {
     title,
     content,
     imageUrl,
+    videoUrl,
     linkUrl: linkUrl ? normalizeUrl(linkUrl) : '',
     linkTitle,
     color: state.selectedColor,
@@ -604,24 +773,64 @@ async function handleCreatePost(e) {
   };
 
   els.submitPostBtn.disabled = true;
-  els.submitPostBtn.textContent = '⏳ 發布中...';
+  els.submitPostBtn.textContent = videoBase64 ? '⏳ 影片上傳雲端中，請稍候...' : '⏳ 發布中...';
   setLoading(true);
 
   try {
     if (state.gasUrl) {
-      const res = await sendGasPost({
+      const payload = {
         action: 'create',
         ...newPost,
-        imageBase64: imageBase64 || '',
-        imageName: state.uploadedImageName || '',
-        imageMimeType: state.uploadedImageMime || ''
-      });
+        // 避免把超大 data:video/ 或 blob: 直接放進文字欄位
+        videoUrl: videoBase64 ? '' : videoUrl,
+        imageUrl: imageBase64 || videoBase64 ? '' : imageUrl,
+        imageBase64: imageBase64 || (videoBase64 ? videoBase64 : ''),
+        imageName: imageBase64 ? state.uploadedImageName : (videoBase64 ? state.uploadedVideoName : ''),
+        imageMimeType: imageBase64 ? state.uploadedImageMime : (videoBase64 ? state.uploadedVideoMime : ''),
+        videoBase64: videoBase64 || '',
+        videoName: state.uploadedVideoName || '',
+        videoMimeType: state.uploadedVideoMime || '',
+        isVideoFallback: Boolean(videoBase64 && !imageBase64)
+      };
+
+      // 若是貼上外部影片網址，也向下相容舊版 GAS (存入 imageUrl 如果無圖片)
+      if (!videoBase64 && videoUrl && !imageUrl && !imageBase64) {
+        payload.imageUrl = videoUrl;
+      }
+
+      const res = await sendGasPost(payload);
       if (res && res.status === 'ok' && res.post) {
-        state.posts.unshift(res.post);
+        const savedPost = res.post;
+
+        // 向下相容舊版 Apps Script：若後端將影片存成 thumbnail?id=xxx，自動轉存為 Google Drive 影片嵌入播放網址
+        if (videoBase64 && !savedPost.videoUrl && savedPost.imageUrl && savedPost.imageUrl.includes('thumbnail?id=')) {
+          const match = savedPost.imageUrl.match(/thumbnail\?id=([a-zA-Z0-9_-]+)/);
+          if (match && match[1]) {
+            const driveVideoPreviewUrl = `https://drive.google.com/file/d/${match[1]}/preview`;
+            savedPost.videoUrl = driveVideoPreviewUrl;
+            savedPost.imageUrl = '';
+            try {
+              await sendGasPost({
+                action: 'update',
+                id: savedPost.id,
+                imageUrl: driveVideoPreviewUrl,
+                videoUrl: driveVideoPreviewUrl
+              });
+            } catch (syncErr) {
+              console.warn('更新影片嵌入連結失敗', syncErr);
+            }
+          }
+        }
+
+        state.posts.unshift(savedPost);
         showToast(
-          res.post.status === 'pending'
+          savedPost.status === 'pending'
             ? '⏳ 貼文已送出，待管理員於後臺審核通過後即會公開顯示！'
-            : '✅ 貼文已成功發布！'
+            : videoBase64
+              ? '🎬 影片與貼文已成功上傳並發布！'
+              : category === '生命教育月未來信'
+                ? '💌 你的未來信已成功封存並張貼上牆！'
+                : '✅ 貼文已成功發布！'
         );
       } else {
         throw new Error((res && res.message) || '寫入雲端失敗');
@@ -634,14 +843,14 @@ async function handleCreatePost(e) {
           : '✨ 已發布至塗鴉牆 (本機儲存)'
       );
     }
-    localStorage.setItem(STORAGE_KEYS.LOCAL_POSTS, JSON.stringify(state.posts));
+    safeSaveLocalPosts(state.posts);
     renderPosts();
     closeNewPostModal();
   } catch (err) {
     console.error(err);
     showToast('⚠️ 雲端同步失敗，已先儲存於本機：' + err.message);
     state.posts.unshift(newPost);
-    localStorage.setItem(STORAGE_KEYS.LOCAL_POSTS, JSON.stringify(state.posts));
+    safeSaveLocalPosts(state.posts);
     renderPosts();
     closeNewPostModal();
   } finally {
@@ -749,6 +958,55 @@ async function handleDeletePost(postId) {
 }
 
 /**
+ * 媒體檔案總入口：自動辨識圖片或影片檔案
+ */
+function handleMediaFile(file) {
+  if (!file) return;
+  if (file.type.startsWith('video/')) {
+    handleVideoFile(file);
+  } else if (file.type.startsWith('image/')) {
+    handleImageFile(file);
+  } else {
+    showToast('⚠️ 請選擇圖片 (JPG/PNG/GIF) 或影片 (MP4/WebM/MOV) 檔案');
+  }
+}
+
+/**
+ * 影片檔案讀取與預覽 (上限 25MB)
+ */
+function handleVideoFile(file) {
+  const maxSizeBytes = 25 * 1024 * 1024;
+  const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
+  if (file.size > maxSizeBytes) {
+    showToast(`⚠️ 影片大小為 ${sizeMB} MB（超過直接上傳上限 25 MB），建議改用「🎬 影片網址」貼上 YouTube 或 Google Drive 連結`);
+    return;
+  }
+
+  clearUploadedMedia();
+  const objectUrl = URL.createObjectURL(file);
+  state.uploadedVideoObjectUrl = objectUrl;
+  state.uploadedVideoName = file.name || ('padlet_video_' + Date.now() + '.mp4');
+  state.uploadedVideoMime = file.type || 'video/mp4';
+
+  els.videoPreview.src = objectUrl;
+  els.videoFileMeta.textContent = `🎬 ${state.uploadedVideoName} (${sizeMB} MB) — 讀取完成後即可發布`;
+  els.dropZonePrompt.classList.add('hidden');
+  els.videoPreviewWrap.classList.remove('hidden');
+
+  const reader = new FileReader();
+  reader.onload = event => {
+    state.uploadedVideoBase64 = event.target.result;
+    els.videoFileMeta.textContent = `✅ ${state.uploadedVideoName} (${sizeMB} MB) — 已就緒，請按「🚀 發布貼文」`;
+    showToast('🎬 影片已載入就緒，可補充標題或直接點擊「🚀 發布貼文」');
+  };
+  reader.onerror = () => {
+    showToast('❌ 讀取影片檔案失敗，請重試');
+    clearUploadedMedia();
+  };
+  reader.readAsDataURL(file);
+}
+
+/**
  * 圖片檔案讀取與自動壓縮 (轉成 Base64，確保寫入 Google Drive 或 LocalStorage 快速穩定)
  */
 function handleImageFile(file) {
@@ -757,6 +1015,7 @@ function handleImageFile(file) {
     return;
   }
 
+  clearUploadedMedia();
   const reader = new FileReader();
   reader.onload = event => {
     const img = new Image();
@@ -799,34 +1058,79 @@ function handleImageFile(file) {
   reader.readAsDataURL(file);
 }
 
-function clearUploadedImage() {
+function clearUploadedMedia() {
   state.uploadedImageBase64 = '';
   state.uploadedImageName = '';
   state.uploadedImageMime = '';
+  state.uploadedVideoBase64 = '';
+  state.uploadedVideoName = '';
+  state.uploadedVideoMime = '';
+  if (state.uploadedVideoObjectUrl) {
+    URL.revokeObjectURL(state.uploadedVideoObjectUrl);
+    state.uploadedVideoObjectUrl = '';
+  }
   els.imageFileInput.value = '';
   els.imagePreview.src = '';
   els.imagePreviewWrap.classList.add('hidden');
+  if (els.videoPreview) {
+    els.videoPreview.pause();
+    els.videoPreview.removeAttribute('src');
+    els.videoPreview.load();
+  }
+  if (els.videoPreviewWrap) els.videoPreviewWrap.classList.add('hidden');
+  if (els.videoFileMeta) els.videoFileMeta.textContent = '';
   els.dropZonePrompt.classList.remove('hidden');
 }
 
+function clearUploadedImage() {
+  clearUploadedMedia();
+}
+
+function toggleFutureLetterBox() {
+  if (!els.futureLetterBox) return;
+  const isFuture = els.postCategory.value === '生命教育月未來信';
+  els.futureLetterBox.classList.toggle('hidden', !isFuture);
+  if (isFuture && els.futureOpenDate && !els.futureOpenDate.value) {
+    const nextYear = new Date();
+    nextYear.setFullYear(nextYear.getFullYear() + 1);
+    els.futureOpenDate.value = nextYear.toISOString().slice(0, 10);
+  }
+}
+
 /**
- * 開啟與關閉新增貼文 Modal
+ * 開啟與關閉新增貼文 Modal (可指定預設分類，例如快速開啟「生命教育月未來信」)
  */
-function openNewPostModal() {
+function openNewPostModal(presetCategory = null) {
   const lastAuthor = localStorage.getItem(STORAGE_KEYS.LAST_AUTHOR) || '';
   els.postAuthor.value = lastAuthor;
-  if (state.currentCategory !== 'all') {
+
+  if (presetCategory) {
+    els.postCategory.value = presetCategory;
+  } else if (state.currentCategory !== 'all') {
     els.postCategory.value = state.currentCategory;
   }
+
+  if (els.postCategory.value === '生命教育月未來信') {
+    selectColorSwatch('pink');
+  }
+  toggleFutureLetterBox();
+
   els.postModal.classList.remove('hidden');
-  setTimeout(() => els.postTitle.focus(), 80);
+  setTimeout(() => {
+    if (els.postCategory.value === '生命教育月未來信' && els.futureRecipient) {
+      els.futureRecipient.focus();
+    } else {
+      els.postTitle.focus();
+    }
+  }, 80);
 }
 
 function closeNewPostModal() {
   els.postModal.classList.add('hidden');
   els.postForm.reset();
-  clearUploadedImage();
+  clearUploadedMedia();
   selectColorSwatch('white');
+  toggleFutureLetterBox();
 }
 
 function selectColorSwatch(color) {
@@ -925,7 +1229,9 @@ function renderCurrentSlide() {
   const authorName = post.author || '匿名訪客';
   const avatarChar = authorName.trim().charAt(0).toUpperCase();
   const formattedTime = formatRelativeTime(post.createdAt);
-  const hasImage = Boolean(post.imageUrl);
+  const { imageUrl, videoUrl } = resolvePostMedia(post);
+  const hasMedia = Boolean(imageUrl || videoUrl);
+  const isFutureLetter = post.category === '生命教育月未來信';
   const comments = Array.isArray(post.comments) ? post.comments : [];
 
   let linkHtml = '';
@@ -965,14 +1271,8 @@ function renderCurrentSlide() {
   const orientClass = `orient-${state.slideshow.orientation || 'landscape'}`;
 
   els.slideCardContainer.innerHTML = `
-    <div class="slide-showcase-card ${orientClass} color-${escapeHtml(post.color || 'white')} ${hasImage ? '' : 'no-image'}">
-      ${
-        hasImage
-          ? `<div class="slide-media-col">
-               <img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" />
-             </div>`
-          : ''
-      }
+    <div class="slide-showcase-card ${orientClass} color-${escapeHtml(post.color || 'white')} ${hasMedia ? '' : 'no-image'}">
+      ${hasMedia ? `<div class="slide-media-col" id="slideMediaCol"></div>` : ''}
       <div class="slide-content-col">
         <div>
           <div class="slide-header-meta">
@@ -986,6 +1286,7 @@ function renderCurrentSlide() {
             <span class="slide-category-badge">${post.pinned ? '📌 ' : ''}${escapeHtml(post.category || '一般')}</span>
           </div>
 
+          ${isFutureLetter ? `<div class="future-stamp-bar">📮 2026 生命教育月・時光未來信箋</div>` : ''}
           <h2 class="slide-title">${escapeHtml(post.title || '')}</h2>
           ${post.content ? `<div class="slide-text">${escapeHtml(post.content)}</div>` : ''}
           ${linkHtml}
@@ -1003,6 +1304,19 @@ function renderCurrentSlide() {
       </div>
     </div>
   `;
+
+  if (hasMedia) {
+    const mediaCol = document.getElementById('slideMediaCol');
+    if (videoUrl) {
+      const player = createVideoPlayerElement(videoUrl, true);
+      if (player) mediaCol.appendChild(player);
+    } else if (imageUrl) {
+      const img = document.createElement('img');
+      img.src = imageUrl;
+      img.alt = post.title || '';
+      mediaCol.appendChild(img);
+    }
+  }
 }
 
 function nextSlide() {
@@ -1137,40 +1451,65 @@ function bindEvents() {
     });
   });
 
-  // 開啟新增貼文視窗 (右上按鈕、FAB、空狀態按鈕、雙擊畫布)
-  els.newPostTopBtn.addEventListener('click', openNewPostModal);
-  els.fabAddBtn.addEventListener('click', openNewPostModal);
-  els.emptyAddBtn.addEventListener('click', openNewPostModal);
+  // 開啟新增貼文視窗 (右上按鈕、寫未來信按鈕、FAB、空狀態按鈕、雙擊畫布)
+  els.newPostTopBtn.addEventListener('click', () => openNewPostModal());
+  if (els.writeFutureLetterTopBtn) {
+    els.writeFutureLetterTopBtn.addEventListener('click', () => openNewPostModal('生命教育月未來信'));
+  }
+  if (els.heroWriteLetterBtn) {
+    els.heroWriteLetterBtn.addEventListener('click', () => openNewPostModal('生命教育月未來信'));
+  }
+  els.fabAddBtn.addEventListener('click', () => openNewPostModal());
+  els.emptyAddBtn.addEventListener('click', () => openNewPostModal());
   els.boardCanvas.addEventListener('dblclick', e => {
     if (e.target === els.boardCanvas || e.target === els.postsContainer) {
       openNewPostModal();
     }
   });
 
+  // 切換分類時動態顯示/隱藏生命教育月未來信設定區塊
+  els.postCategory.addEventListener('change', () => {
+    toggleFutureLetterBox();
+    if (els.postCategory.value === '生命教育月未來信') {
+      selectColorSwatch('pink');
+    }
+  });
+
+  // 未來信靈感引導模板按鈕
+  document.querySelectorAll('.prompt-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tpl = (btn.dataset.template || '').replace(/\\n/g, '\n');
+      els.postContent.value = tpl;
+      els.postContent.focus();
+      showToast('✨ 已套用未來信靈感範本，你可以自由修改內容！');
+    });
+  });
+
   els.closePostModal.addEventListener('click', closeNewPostModal);
   els.cancelPostBtn.addEventListener('click', closeNewPostModal);
   els.postForm.addEventListener('submit', handleCreatePost);
 
-  // 媒體分頁切換 (上傳檔案 vs 圖片網址)
+  // 媒體分頁切換 (上傳圖片/影片檔 vs 影片網址 vs 圖片網址)
   document.querySelectorAll('.media-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.media-tab').forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
       state.mediaMode = tab.dataset.tab;
       els.uploadPanel.classList.toggle('hidden', state.mediaMode !== 'upload');
+      if (els.videoUrlPanel) els.videoUrlPanel.classList.toggle('hidden', state.mediaMode !== 'videoUrl');
       els.urlPanel.classList.toggle('hidden', state.mediaMode !== 'url');
     });
   });
 
-  // 拖曳上傳、點擊上傳、Ctrl+V 貼上圖片
+  // 拖曳上傳、點擊上傳、Ctrl+V 貼上圖片或影片
   els.dropZone.addEventListener('click', e => {
-    if (e.target === els.removeImgBtn) return;
+    if (e.target === els.removeImgBtn || e.target === els.removeVideoBtn || e.target === els.videoPreview) return;
     els.imageFileInput.click();
   });
 
   els.imageFileInput.addEventListener('change', e => {
     if (e.target.files && e.target.files[0]) {
-      handleImageFile(e.target.files[0]);
+      handleMediaFile(e.target.files[0]);
     }
   });
 
@@ -1187,16 +1526,23 @@ function bindEvents() {
     e.preventDefault();
     els.dropZone.classList.remove('dragover');
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleImageFile(e.dataTransfer.files[0]);
+      handleMediaFile(e.dataTransfer.files[0]);
     }
   });
 
   els.removeImgBtn.addEventListener('click', e => {
     e.stopPropagation();
-    clearUploadedImage();
+    clearUploadedMedia();
   });
 
-  // 全域 Ctrl+V 貼上剪貼簿截圖 或 全域拖曳圖片直接自動 Po 文
+  if (els.removeVideoBtn) {
+    els.removeVideoBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      clearUploadedMedia();
+    });
+  }
+
+  // 全域 Ctrl+V 貼上剪貼簿截圖 或 全域拖曳圖片/影片到塗鴉牆
   window.addEventListener('paste', e => {
     const items = e.clipboardData && e.clipboardData.items;
     if (!items) return;
@@ -1213,7 +1559,7 @@ function bindEvents() {
     }
   });
 
-  // 支援直接把圖片拖曳到塗鴉牆畫布上就自動立即 Po 文
+  // 支援直接把圖片或影片拖曳到塗鴉牆畫布上
   window.addEventListener('dragover', e => {
     e.preventDefault();
   });
@@ -1222,10 +1568,10 @@ function bindEvents() {
     if (!els.postModal.classList.contains('hidden')) return;
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
-      if (file.type.startsWith('image/')) {
+      if (file.type.startsWith('image/') || file.type.startsWith('video/')) {
         e.preventDefault();
         openNewPostModal();
-        handleImageFile(file);
+        handleMediaFile(file);
       }
     }
   });
