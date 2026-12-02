@@ -102,6 +102,7 @@ const state = {
   uploadedImageBase64: '',
   uploadedImageName: '',
   uploadedImageMime: '',
+  uploadedVideoFile: null,
   uploadedVideoBase64: '',
   uploadedVideoName: '',
   uploadedVideoMime: '',
@@ -174,6 +175,9 @@ const els = {
   videoPreviewWrap: document.getElementById('videoPreviewWrap'),
   videoPreview: document.getElementById('videoPreview'),
   videoFileMeta: document.getElementById('videoFileMeta'),
+  videoUploadProgressWrap: document.getElementById('videoUploadProgressWrap'),
+  videoUploadProgressBar: document.getElementById('videoUploadProgressBar'),
+  videoUploadProgressText: document.getElementById('videoUploadProgressText'),
   removeVideoBtn: document.getElementById('removeVideoBtn'),
   uploadPanel: document.getElementById('uploadPanel'),
   videoUrlPanel: document.getElementById('videoUrlPanel'),
@@ -779,11 +783,11 @@ async function handleCreatePost(e) {
   let imageBase64 = '';
   let videoUrl = '';
   let videoBase64 = '';
+  const videoFile = state.mediaMode === 'upload' ? state.uploadedVideoFile : null;
 
   if (state.mediaMode === 'upload') {
-    if (state.uploadedVideoBase64) {
-      videoBase64 = state.uploadedVideoBase64;
-      videoUrl = state.uploadedVideoObjectUrl || state.uploadedVideoBase64;
+    if (videoFile) {
+      videoUrl = state.uploadedVideoObjectUrl || '';
     } else if (state.uploadedImageBase64) {
       imageBase64 = state.uploadedImageBase64;
       imageUrl = state.uploadedImageBase64;
@@ -840,17 +844,70 @@ async function handleCreatePost(e) {
   };
 
   els.submitPostBtn.disabled = true;
-  els.submitPostBtn.textContent = videoBase64 ? '⏳ 影片上傳雲端中，請稍候...' : '⏳ 發布中...';
+  els.submitPostBtn.textContent = videoFile ? '⏳ 正在連接雲端上傳影片...' : '⏳ 發布中...';
   setLoading(true);
 
   try {
     if (state.gasUrl) {
+      let driveVideoFileId = '';
+
+      // 若有上傳影片檔案：優先採用 Google Drive Resumable Upload (支援最高 100MB 直傳 + 即時進度條)
+      if (videoFile) {
+        if (els.videoUploadProgressWrap) {
+          els.videoUploadProgressWrap.classList.remove('hidden');
+          els.videoUploadProgressBar.style.width = '5%';
+          els.videoUploadProgressText.textContent = '正在建立 Google Drive 高速上傳通道...';
+        }
+
+        const initRes = await sendGasPost({
+          action: 'init_resumable_upload',
+          fileName: state.uploadedVideoName || videoFile.name,
+          mimeType: state.uploadedVideoMime || videoFile.type || 'video/mp4',
+          fileSize: videoFile.size,
+          origin: window.location.origin
+        });
+
+        if (initRes && initRes.status === 'ok' && initRes.uploadUrl) {
+          // 瀏覽器直接串流二進位檔案至 Google Drive (最高 100MB)
+          const uploadedDriveFile = await uploadFileViaResumableUrl(
+            initRes.uploadUrl,
+            videoFile,
+            (pct, loadedMB, totalMB) => {
+              if (els.videoUploadProgressBar) els.videoUploadProgressBar.style.width = `${pct}%`;
+              if (els.videoUploadProgressText) {
+                els.videoUploadProgressText.textContent = `🚀 上傳影片至雲端中 ${pct}% (${loadedMB} / ${totalMB} MB)`;
+              }
+              els.submitPostBtn.textContent = `⏳ 影片上傳中 ${pct}%...`;
+            }
+          );
+
+          if (!uploadedDriveFile || !uploadedDriveFile.id) {
+            throw new Error('Google Drive 未回傳影片檔案 ID');
+          }
+          driveVideoFileId = uploadedDriveFile.id;
+          if (els.videoUploadProgressText) {
+            els.videoUploadProgressText.textContent = '✅ 影片上傳完成！正在寫入塗鴉牆資料...';
+          }
+        } else {
+          // 尚未更新新版 Apps Script 時的自動相容處理
+          if (videoFile.size > 25 * 1024 * 1024) {
+            throw new Error(
+              '此影片超過 25 MB，請管理員先至「後臺管理 → 🗄️ Google Sheet 資料庫」複製最新版 Apps Script 並重新部署「新版本」，即可啟用最高 100 MB 影片直傳功能！'
+            );
+          }
+          if (els.videoUploadProgressText) {
+            els.videoUploadProgressText.textContent = '正在編碼上傳小型影片，請稍候...';
+          }
+          videoBase64 = await readFileAsDataUrl(videoFile);
+        }
+      }
+
       const payload = {
         action: 'create',
         ...newPost,
-        // 避免把超大 data:video/ 或 blob: 直接放進文字欄位
-        videoUrl: videoBase64 ? '' : videoUrl,
-        imageUrl: imageBase64 || videoBase64 ? '' : imageUrl,
+        driveVideoFileId: driveVideoFileId || '',
+        videoUrl: videoFile ? '' : videoUrl,
+        imageUrl: imageBase64 || videoFile ? '' : imageUrl,
         imageBase64: imageBase64 || (videoBase64 ? videoBase64 : ''),
         imageName: imageBase64 ? state.uploadedImageName : (videoBase64 ? state.uploadedVideoName : ''),
         imageMimeType: imageBase64 ? state.uploadedImageMime : (videoBase64 ? state.uploadedVideoMime : ''),
@@ -861,7 +918,7 @@ async function handleCreatePost(e) {
       };
 
       // 若是貼上外部影片網址，也向下相容舊版 GAS (存入 imageUrl 如果無圖片)
-      if (!videoBase64 && videoUrl && !imageUrl && !imageBase64) {
+      if (!videoFile && videoUrl && !imageUrl && !imageBase64) {
         payload.imageUrl = videoUrl;
       }
 
@@ -869,7 +926,7 @@ async function handleCreatePost(e) {
       if (res && res.status === 'ok' && res.post) {
         const savedPost = res.post;
 
-        // 向下相容舊版 Apps Script：若後端將影片存成 thumbnail?id=xxx，自動轉存為 Google Drive 影片嵌入播放網址
+        // 向下相容舊版 Apps Script：若後端將小型影片存成 thumbnail?id=xxx，自動轉存為 Google Drive 影片嵌入播放網址
         if (videoBase64 && !savedPost.videoUrl && savedPost.imageUrl && savedPost.imageUrl.includes('thumbnail?id=')) {
           const match = savedPost.imageUrl.match(/thumbnail\?id=([a-zA-Z0-9_-]+)/);
           if (match && match[1]) {
@@ -893,7 +950,7 @@ async function handleCreatePost(e) {
         showToast(
           savedPost.status === 'pending'
             ? '⏳ 貼文已送出，待管理員於後臺審核通過後即會公開顯示！'
-            : videoBase64
+            : videoFile
               ? '🎬 影片與貼文已成功上傳並發布！'
               : category === '生命教育月未來信'
                 ? '💌 你的未來信已成功封存並張貼上牆！'
@@ -915,11 +972,18 @@ async function handleCreatePost(e) {
     closeNewPostModal();
   } catch (err) {
     console.error(err);
-    showToast('⚠️ 雲端同步失敗，已先儲存於本機：' + err.message);
-    state.posts.unshift(newPost);
-    safeSaveLocalPosts(state.posts);
-    renderPosts();
-    closeNewPostModal();
+    if (videoFile && videoFile.size > 25 * 1024 * 1024) {
+      showToast('⚠️ ' + err.message);
+      if (els.videoUploadProgressText) {
+        els.videoUploadProgressText.textContent = '❌ ' + err.message;
+      }
+    } else {
+      showToast('⚠️ 雲端同步失敗，已先儲存於本機：' + err.message);
+      state.posts.unshift(newPost);
+      safeSaveLocalPosts(state.posts);
+      renderPosts();
+      closeNewPostModal();
+    }
   } finally {
     els.submitPostBtn.disabled = false;
     els.submitPostBtn.textContent = '🚀 發布貼文';
@@ -1039,38 +1103,79 @@ function handleMediaFile(file) {
 }
 
 /**
- * 影片檔案讀取與預覽 (上限 25MB)
+ * 影片檔案讀取與預覽 (上限 100MB，不預先轉 Base64 避免佔用記憶體)
  */
 function handleVideoFile(file) {
-  const maxSizeBytes = 25 * 1024 * 1024;
+  const maxSizeBytes = 100 * 1024 * 1024;
   const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
   if (file.size > maxSizeBytes) {
-    showToast(`⚠️ 影片大小為 ${sizeMB} MB（超過直接上傳上限 25 MB），建議改用「🎬 影片網址」貼上 YouTube 或 Google Drive 連結`);
+    showToast(`⚠️ 影片大小為 ${sizeMB} MB（超過直接上傳上限 100 MB），請改用「🎬 影片網址」貼上 YouTube 或 Google Drive 連結`);
     return;
   }
 
   clearUploadedMedia();
   const objectUrl = URL.createObjectURL(file);
+  state.uploadedVideoFile = file;
   state.uploadedVideoObjectUrl = objectUrl;
   state.uploadedVideoName = file.name || ('padlet_video_' + Date.now() + '.mp4');
   state.uploadedVideoMime = file.type || 'video/mp4';
 
   els.videoPreview.src = objectUrl;
-  els.videoFileMeta.textContent = `🎬 ${state.uploadedVideoName} (${sizeMB} MB) — 讀取完成後即可發布`;
+  els.videoFileMeta.textContent = `✅ ${state.uploadedVideoName} (${sizeMB} MB) — 已就緒，請按「🚀 發布貼文」開始上傳`;
   els.dropZonePrompt.classList.add('hidden');
   els.videoPreviewWrap.classList.remove('hidden');
+  showToast(`🎬 影片 (${sizeMB} MB) 已就緒，可補充標題或直接點擊「🚀 發布貼文」`);
+}
 
-  const reader = new FileReader();
-  reader.onload = event => {
-    state.uploadedVideoBase64 = event.target.result;
-    els.videoFileMeta.textContent = `✅ ${state.uploadedVideoName} (${sizeMB} MB) — 已就緒，請按「🚀 發布貼文」`;
-    showToast('🎬 影片已載入就緒，可補充標題或直接點擊「🚀 發布貼文」');
-  };
-  reader.onerror = () => {
-    showToast('❌ 讀取影片檔案失敗，請重試');
-    clearUploadedMedia();
-  };
-  reader.readAsDataURL(file);
+/**
+ * 透過 Google Drive Resumable Upload Session URL 由瀏覽器直傳二進位大檔 (最高 100MB)
+ */
+function uploadFileViaResumableUrl(uploadUrl, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl, true);
+    xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable && typeof onProgress === 'function') {
+        const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
+        const loadedMB = (e.loaded / (1024 * 1024)).toFixed(1);
+        const totalMB = (e.total / (1024 * 1024)).toFixed(1);
+        onProgress(pct, loadedMB, totalMB);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (typeof onProgress === 'function') {
+          const totalMB = (file.size / (1024 * 1024)).toFixed(1);
+          onProgress(100, totalMB, totalMB);
+        }
+        try {
+          resolve(JSON.parse(xhr.responseText || '{}'));
+        } catch (err) {
+          reject(new Error('解析 Google Drive 上傳回傳結果失敗'));
+        }
+      } else {
+        reject(new Error(`Google Drive 影片上傳失敗 (HTTP ${xhr.status})`));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('網路連線中斷或跨域權限失敗，請確認網路並重試'));
+    };
+
+    xhr.send(file);
+  });
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => resolve(e.target.result);
+    reader.onerror = () => reject(new Error('讀取影片檔案失敗'));
+    reader.readAsDataURL(file);
+  });
 }
 
 /**
@@ -1129,6 +1234,7 @@ function clearUploadedMedia() {
   state.uploadedImageBase64 = '';
   state.uploadedImageName = '';
   state.uploadedImageMime = '';
+  state.uploadedVideoFile = null;
   state.uploadedVideoBase64 = '';
   state.uploadedVideoName = '';
   state.uploadedVideoMime = '';
@@ -1146,6 +1252,9 @@ function clearUploadedMedia() {
   }
   if (els.videoPreviewWrap) els.videoPreviewWrap.classList.add('hidden');
   if (els.videoFileMeta) els.videoFileMeta.textContent = '';
+  if (els.videoUploadProgressWrap) els.videoUploadProgressWrap.classList.add('hidden');
+  if (els.videoUploadProgressBar) els.videoUploadProgressBar.style.width = '0%';
+  if (els.videoUploadProgressText) els.videoUploadProgressText.textContent = '';
   els.dropZonePrompt.classList.remove('hidden');
 }
 
