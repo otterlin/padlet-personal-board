@@ -2846,3 +2846,23 @@ code {
   color: #be123c;
   text-align: center;
 }
+
+
+/* 後臺新增標籤時的「開放未來信」選項與標籤狀態徽章 */
+.cat-feature-toggle {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #fffbeb, #fdf2f8);
+  border: 1px dashed #f472b6;
+}
+
+.cat-future-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #be185d;
+  background: #fce7f3;
+  border: 1px solid #f9a8d4;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
