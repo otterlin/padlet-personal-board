@@ -23,12 +23,12 @@ const COLOR_NAMES = {
 };
 
 const DEFAULT_CATEGORIES = [
-  { name: '生命教育月未來信', icon: '💌' },
-  { name: '靈感筆記', icon: '💡' },
-  { name: '作品分享', icon: '🖼️' },
-  { name: '好站連結', icon: '🔗' },
-  { name: '待辦事項', icon: '📌' },
-  { name: '心情隨筆', icon: '💬' }
+  { name: '生命教育月未來信', icon: '💌', enableFutureLetter: true },
+  { name: '靈感筆記', icon: '💡', enableFutureLetter: false },
+  { name: '作品分享', icon: '🖼️', enableFutureLetter: false },
+  { name: '好站連結', icon: '🔗', enableFutureLetter: false },
+  { name: '待辦事項', icon: '📌', enableFutureLetter: false },
+  { name: '心情隨筆', icon: '💬', enableFutureLetter: false }
 ];
 
 function parseCategoriesList(raw) {
@@ -38,8 +38,20 @@ function parseCategoriesList(raw) {
     if (Array.isArray(arr) && arr.length > 0) {
       return arr
         .map(item => {
-          if (typeof item === 'string') return { name: item.trim(), icon: '🏷️' };
-          return { name: String(item.name || '').trim(), icon: String(item.icon || '🏷️').trim() || '🏷️' };
+          if (typeof item === 'string') {
+            const name = item.trim();
+            return { name, icon: '🏷️', enableFutureLetter: name === '生命教育月未來信' };
+          }
+          const name = String(item.name || '').trim();
+          const enableFutureLetter =
+            item.enableFutureLetter !== undefined
+              ? Boolean(item.enableFutureLetter)
+              : name === '生命教育月未來信';
+          return {
+            name,
+            icon: String(item.icon || '🏷️').trim() || '🏷️',
+            enableFutureLetter
+          };
         })
         .filter(item => item.name);
     }
@@ -86,6 +98,7 @@ const els = {
   addCategoryForm: document.getElementById('addCategoryForm'),
   newCatIcon: document.getElementById('newCatIcon'),
   newCatName: document.getElementById('newCatName'),
+  newCatFutureLetter: document.getElementById('newCatFutureLetter'),
   resetCategoriesBtn: document.getElementById('resetCategoriesBtn'),
   adminCategoriesList: document.getElementById('adminCategoriesList'),
   // KPIs
@@ -415,6 +428,7 @@ function renderCategoriesManager() {
 
   state.categories.forEach((cat, idx) => {
     const postCount = state.posts.filter(p => p.category === cat.name).length;
+    const isFutureEnabled = Boolean(cat.enableFutureLetter);
     const item = document.createElement('div');
     item.className = 'admin-cat-item';
     item.innerHTML = `
@@ -422,17 +436,33 @@ function renderCategoriesManager() {
         <span class="admin-cat-order">#${idx + 1}</span>
         <span class="admin-cat-icon">${escapeHtml(cat.icon)}</span>
         <div class="admin-cat-info">
-          <strong>${escapeHtml(cat.name)}</strong>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong>${escapeHtml(cat.name)}</strong>
+            ${isFutureEnabled ? '<span class="cat-future-pill">💌 已開放未來信模式</span>' : ''}
+          </div>
           <small>目前共有 ${postCount} 則貼文使用此標籤</small>
         </div>
       </div>
       <div class="admin-cat-actions">
+        <button type="button" class="btn btn-sm ${isFutureEnabled ? 'btn-future' : 'btn-secondary'}" data-act="toggle-future" title="切換是否開放未來信（時光信箋）功能">
+          💌 ${isFutureEnabled ? '未來信：已開啟' : '開放未來信'}
+        </button>
         <button type="button" class="btn-action" data-act="up" title="往上移" ${idx === 0 ? 'disabled' : ''}>⬆️</button>
         <button type="button" class="btn-action" data-act="down" title="往下移" ${idx === state.categories.length - 1 ? 'disabled' : ''}>⬇️</button>
         <button type="button" class="btn-action" data-act="edit" title="修改名稱或圖示">✏️</button>
         <button type="button" class="btn-action" data-act="delete" title="移除此標籤">🗑️</button>
       </div>
     `;
+
+    item.querySelector('[data-act="toggle-future"]').addEventListener('click', () => {
+      state.categories[idx].enableFutureLetter = !state.categories[idx].enableFutureLetter;
+      const turnedOn = state.categories[idx].enableFutureLetter;
+      persistCategories(
+        turnedOn
+          ? `💌 已為「${cat.name}」開放未來信功能並同步至前台！`
+          : `已關閉「${cat.name}」的未來信功能並同步！`
+      );
+    });
 
     item.querySelector('[data-act="up"]').addEventListener('click', () => {
       if (idx <= 0) return;
@@ -465,6 +495,7 @@ function renderCategoriesManager() {
       const nextIcon = prompt('請輸入新的圖示 Emoji：', cat.icon);
       if (nextIcon === null) return;
       state.categories[idx] = {
+        ...state.categories[idx],
         name: trimmedName,
         icon: nextIcon.trim() || '🏷️'
       };
@@ -498,11 +529,12 @@ function bindCategoryEvents() {
     });
   });
 
-  // 新增自訂標籤
+  // 新增自訂標籤 (可勾選是否同時開放未來信功能)
   els.addCategoryForm.addEventListener('submit', e => {
     e.preventDefault();
     const icon = (els.newCatIcon.value || '').trim() || '🏷️';
     const name = (els.newCatName.value || '').trim();
+    const enableFutureLetter = els.newCatFutureLetter ? els.newCatFutureLetter.checked : false;
     if (!name) {
       showToast('⚠️ 請輸入新標籤名稱');
       return;
@@ -511,9 +543,14 @@ function bindCategoryEvents() {
       showToast(`⚠️ 標籤「${name}」已經存在囉！`);
       return;
     }
-    state.categories.push({ name, icon });
+    state.categories.push({ name, icon, enableFutureLetter });
     els.newCatName.value = '';
-    persistCategories(`🎉 已新增標籤「${icon} ${name}」並同步至前台！`);
+    if (els.newCatFutureLetter) els.newCatFutureLetter.checked = false;
+    persistCategories(
+      enableFutureLetter
+        ? `💌 已新增標籤「${icon} ${name}」(含未來信功能) 並同步至前台！`
+        : `🎉 已新增標籤「${icon} ${name}」並同步至前台！`
+    );
   });
 
   // 還原預設標籤
