@@ -3,7 +3,8 @@
  * 支援貼文審核、完整編輯、批次管理、留言管理、統計圖表、CSV/JSON 匯出與 Google Sheet 同步
  */
 
-const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbw22p1vBhbt1B5vDhoxNOSqYtWj8XMGKG5_QeXC4i9qpQgTSEmDy0Mj_IwOq-A5-Clq/exec';
+const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbxjlizqZE_7rsSs26Pl3cxazS47UKTuqroaK_TWVpLOcJtO0xSOjZ8vZNb5Z0drXvo/exec';
+const LEGACY_GAS_URL = 'https://script.google.com/macros/s/AKfycbw22p1vBhbt1B5vDhoxNOSqYtWj8XMGKG5_QeXC4i9qpQgTSEmDy0Mj_IwOq-A5-Clq/exec';
 
 const STORAGE_KEYS = {
   GAS_URL: 'padlet_personal_gas_url',
@@ -12,6 +13,14 @@ const STORAGE_KEYS = {
   ADMIN_PIN: 'padlet_personal_admin_pin',
   ADMIN_SESSION: 'padlet_personal_admin_unlocked'
 };
+
+// 自動將舊版快取網址遷移至最新 v3.0 部署網址
+(function migrateLegacyGasUrl() {
+  const savedUrl = localStorage.getItem(STORAGE_KEYS.GAS_URL);
+  if (savedUrl === LEGACY_GAS_URL) {
+    localStorage.setItem(STORAGE_KEYS.GAS_URL, DEFAULT_GAS_URL);
+  }
+})();
 
 const COLOR_NAMES = {
   white: '純淨白',
