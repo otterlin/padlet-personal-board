@@ -194,7 +194,7 @@
               <div class="drop-zone-content" id="dropZonePrompt">
                 <span class="drop-icon">📷 🎬</span>
                 <p>點擊選擇圖片或影片檔、拖曳檔案至此，或按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 貼上截圖</p>
-                <span class="drop-hint">支援 JPG / PNG / GIF 圖片與 MP4 / WebM / MOV 影片（建議 25MB 以內）</span>
+                <span class="drop-hint">支援 JPG / PNG / GIF 圖片與 MP4 / WebM / MOV 影片（最高支援 100MB）</span>
               </div>
               <div class="image-preview-wrap hidden" id="imagePreviewWrap">
                 <img id="imagePreview" src="" alt="圖片預覽" />
@@ -203,6 +203,12 @@
               <div class="video-preview-wrap hidden" id="videoPreviewWrap">
                 <video id="videoPreview" controls playsinline muted></video>
                 <div class="video-file-meta" id="videoFileMeta"></div>
+                <div class="upload-progress-wrap hidden" id="videoUploadProgressWrap">
+                  <div class="upload-progress-track">
+                    <div class="upload-progress-fill" id="videoUploadProgressBar"></div>
+                  </div>
+                  <div class="upload-progress-text" id="videoUploadProgressText">準備上傳 0%</div>
+                </div>
                 <button type="button" class="remove-img-btn" id="removeVideoBtn" title="移除影片">&times;</button>
               </div>
             </div>
@@ -210,7 +216,7 @@
 
           <div class="media-panel hidden" id="videoUrlPanel">
             <input type="url" id="postVideoUrl" placeholder="貼上 YouTube、Google Drive 影片連結，或 .mp4 影片網址" />
-            <span class="drop-hint" style="display:block; margin-top:5px;">💡 若影片超過 25MB，可先上傳至 YouTube 或 Google Drive 再貼上連結</span>
+            <span class="drop-hint" style="display:block; margin-top:5px;">💡 若影片超過 100MB，可先上傳至 YouTube 或 Google Drive 再貼上連結</span>
           </div>
 
           <div class="media-panel hidden" id="urlPanel">
