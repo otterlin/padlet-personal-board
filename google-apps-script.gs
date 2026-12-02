@@ -388,9 +388,21 @@ function doPost(e) {
       return jsonResponse({ status: 'ok', post: newPost });
     }
 
-    // 2. 後臺儲存牆面全域設定
+    // 2. 後臺儲存牆面全域設定 (支援直接上傳廣告牆圖片至 Google Drive)
     if (action === 'save_settings') {
-      const updated = saveBoardSettings(payload.settings || {});
+      const settingsToSave = payload.settings || {};
+      if (payload.bannerImageBase64) {
+        const uploadedBannerUrl = saveBase64MediaToDrive(
+          payload.bannerImageBase64,
+          payload.bannerImageName || ('padlet_banner_' + new Date().getTime() + '.jpg'),
+          payload.bannerImageMimeType || 'image/jpeg'
+        );
+        if (uploadedBannerUrl) {
+          // 廣告牆使用高解析度 1600px
+          settingsToSave.bannerImageUrl = uploadedBannerUrl.replace('sz=w1200', 'sz=w1600');
+        }
+      }
+      const updated = saveBoardSettings(settingsToSave);
       return jsonResponse({ status: 'ok', settings: updated });
     }
 
