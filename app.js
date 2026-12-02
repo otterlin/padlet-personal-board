@@ -132,10 +132,14 @@ const state = {
   uploadedVideoObjectUrl: '',
   likedPostIds: new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.LIKED_IDS) || '[]')),
   boardSettings: {
+    boardAvatar: '🎨',
     allowPosting: true,
     requireApproval: false,
     allowComments: true,
-    announcement: ''
+    announcement: '',
+    bannerImageUrl: '',
+    bannerLink: '',
+    bannerHeight: '260px'
   },
   slideshow: {
     active: false,
@@ -310,6 +314,11 @@ function applyBoardSettings(meta) {
 
   if (title) els.boardTitle.textContent = title;
   if (subtitle !== undefined) els.boardSubtitle.textContent = subtitle;
+  const avatarEl = document.getElementById('boardAvatar');
+  if (meta.boardAvatar) {
+    state.boardSettings.boardAvatar = String(meta.boardAvatar);
+    if (avatarEl) avatarEl.textContent = state.boardSettings.boardAvatar;
+  }
   if (bg) {
     document.body.className = bg;
     document.querySelectorAll('.bg-dot').forEach(btn => {
@@ -321,9 +330,51 @@ function applyBoardSettings(meta) {
   if (meta.requireApproval !== undefined) state.boardSettings.requireApproval = Boolean(meta.requireApproval);
   if (meta.allowComments !== undefined) state.boardSettings.allowComments = Boolean(meta.allowComments);
   if (meta.announcement !== undefined) state.boardSettings.announcement = String(meta.announcement || '');
+  if (meta.bannerImageUrl !== undefined) state.boardSettings.bannerImageUrl = String(meta.bannerImageUrl || '');
+  if (meta.bannerLink !== undefined) state.boardSettings.bannerLink = String(meta.bannerLink || '');
+  if (meta.bannerHeight !== undefined) state.boardSettings.bannerHeight = String(meta.bannerHeight || '260px');
   if (meta.categoriesJson) {
     state.categories = parseCategoriesList(meta.categoriesJson);
     renderCategoriesUI();
+  }
+
+  // 顯示或隱藏頂部自訂廣告牆圖案
+  const bannerWrap = document.getElementById('boardBannerWrap');
+  const bannerImg = document.getElementById('boardBannerImg');
+  const bannerLinkEl = document.getElementById('boardBannerLink');
+  const bannerLinkPill = document.getElementById('bannerLinkPill');
+  if (bannerWrap && bannerImg && bannerLinkEl) {
+    const bUrl = state.boardSettings.bannerImageUrl.trim();
+    if (bUrl) {
+      bannerImg.src = bUrl;
+      const bHeight = state.boardSettings.bannerHeight || '260px';
+      if (bHeight === 'auto') {
+        bannerImg.style.height = 'auto';
+        bannerImg.style.maxHeight = '520px';
+        bannerImg.style.objectFit = 'contain';
+      } else {
+        bannerImg.style.height = bHeight;
+        bannerImg.style.maxHeight = bHeight;
+        bannerImg.style.objectFit = 'cover';
+      }
+
+      const bLink = state.boardSettings.bannerLink.trim();
+      if (bLink) {
+        bannerLinkEl.href = normalizeUrl(bLink);
+        bannerLinkEl.onclick = null;
+        if (bannerLinkPill) bannerLinkPill.classList.remove('hidden');
+      } else {
+        bannerLinkEl.removeAttribute('href');
+        bannerLinkEl.onclick = e => {
+          e.preventDefault();
+          openLightbox(bUrl, els.boardTitle.textContent.trim());
+        };
+        if (bannerLinkPill) bannerLinkPill.classList.add('hidden');
+      }
+      bannerWrap.classList.remove('hidden');
+    } else {
+      bannerWrap.classList.add('hidden');
+    }
   }
 
   // 顯示或隱藏頂部公告橫幅
@@ -348,9 +399,13 @@ function saveBoardMeta() {
   const activeBgBtn = document.querySelector('.bg-dot.active');
   const meta = {
     title: els.boardTitle.textContent.trim() || '我的個人靈感塗鴉牆',
+    boardAvatar: state.boardSettings.boardAvatar || '🎨',
     subtitle: els.boardSubtitle.textContent.trim() || '',
     bg: activeBgBtn ? activeBgBtn.dataset.bg : 'bg-cork',
     announcement: state.boardSettings.announcement,
+    bannerImageUrl: state.boardSettings.bannerImageUrl || '',
+    bannerLink: state.boardSettings.bannerLink || '',
+    bannerHeight: state.boardSettings.bannerHeight || '260px',
     allowPosting: state.boardSettings.allowPosting,
     requireApproval: state.boardSettings.requireApproval,
     allowComments: state.boardSettings.allowComments,
