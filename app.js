@@ -14,6 +14,31 @@ const STORAGE_KEYS = {
   LAST_AUTHOR: 'padlet_personal_last_author'
 };
 
+const DEFAULT_CATEGORIES = [
+  { name: '生命教育月未來信', icon: '💌' },
+  { name: '靈感筆記', icon: '💡' },
+  { name: '作品分享', icon: '🖼️' },
+  { name: '好站連結', icon: '🔗' },
+  { name: '待辦事項', icon: '📌' },
+  { name: '心情隨筆', icon: '💬' }
+];
+
+function parseCategoriesList(raw) {
+  if (!raw) return DEFAULT_CATEGORIES.map(c => ({ ...c }));
+  try {
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr
+        .map(item => {
+          if (typeof item === 'string') return { name: item.trim(), icon: '🏷️' };
+          return { name: String(item.name || '').trim(), icon: String(item.icon || '🏷️').trim() || '🏷️' };
+        })
+        .filter(item => item.name);
+    }
+  } catch (e) {}
+  return DEFAULT_CATEGORIES.map(c => ({ ...c }));
+}
+
 // 預設展示貼文 (當初次開啟且尚未連線至空白資料庫時顯示)
 const DEFAULT_DEMO_POSTS = [
   {
@@ -69,6 +94,7 @@ const DEFAULT_DEMO_POSTS = [
 const state = {
   gasUrl: localStorage.getItem(STORAGE_KEYS.GAS_URL) || DEFAULT_GAS_URL,
   posts: [],
+  categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
   currentCategory: 'all',
   searchQuery: '',
   selectedColor: 'white',
@@ -193,8 +219,44 @@ const els = {
  */
 function init() {
   loadBoardMeta();
+  renderCategoriesUI();
   bindEvents();
   fetchPosts();
+}
+
+/**
+ * 動態渲染前台「分類篩選標籤列」與「發文視窗分類下拉選單」
+ */
+function renderCategoriesUI() {
+  if (els.categoryTabs) {
+    const totalVisible = state.posts.filter(p => !p.status || p.status === 'approved').length;
+    // 若目前選中的分類已被刪除，退回「全部」
+    if (state.currentCategory !== 'all' && !state.categories.some(c => c.name === state.currentCategory)) {
+      state.currentCategory = 'all';
+    }
+
+    const tabsHtml = [
+      `<button class="cat-tab ${state.currentCategory === 'all' ? 'active' : ''}" data-category="all">全部 (<span id="countAll">${totalVisible}</span>)</button>`,
+      ...state.categories.map(cat => {
+        const isFuture = cat.name === '生命教育月未來信';
+        const isActive = state.currentCategory === cat.name;
+        return `<button class="cat-tab ${isFuture ? 'cat-tab-future' : ''} ${isActive ? 'active' : ''}" data-category="${escapeHtml(cat.name)}">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</button>`;
+      })
+    ].join('');
+
+    els.categoryTabs.innerHTML = tabsHtml;
+    els.countAll = document.getElementById('countAll');
+  }
+
+  if (els.postCategory) {
+    const prevSelected = els.postCategory.value;
+    els.postCategory.innerHTML = state.categories
+      .map(cat => `<option value="${escapeHtml(cat.name)}">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</option>`)
+      .join('');
+    if (prevSelected && state.categories.some(c => c.name === prevSelected)) {
+      els.postCategory.value = prevSelected;
+    }
+  }
 }
 
 /**
@@ -233,6 +295,10 @@ function applyBoardSettings(meta) {
   if (meta.requireApproval !== undefined) state.boardSettings.requireApproval = Boolean(meta.requireApproval);
   if (meta.allowComments !== undefined) state.boardSettings.allowComments = Boolean(meta.allowComments);
   if (meta.announcement !== undefined) state.boardSettings.announcement = String(meta.announcement || '');
+  if (meta.categoriesJson) {
+    state.categories = parseCategoriesList(meta.categoriesJson);
+    renderCategoriesUI();
+  }
 
   // 顯示或隱藏頂部公告橫幅
   const annBanner = document.getElementById('announcementBanner');
@@ -261,7 +327,8 @@ function saveBoardMeta() {
     announcement: state.boardSettings.announcement,
     allowPosting: state.boardSettings.allowPosting,
     requireApproval: state.boardSettings.requireApproval,
-    allowComments: state.boardSettings.allowComments
+    allowComments: state.boardSettings.allowComments,
+    categoriesJson: JSON.stringify(state.categories)
   };
   localStorage.setItem(STORAGE_KEYS.BOARD_META, JSON.stringify(meta));
 }
@@ -1427,13 +1494,13 @@ function bindEvents() {
     renderPosts();
   });
 
-  els.categoryTabs.querySelectorAll('.cat-tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      els.categoryTabs.querySelectorAll('.cat-tab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      state.currentCategory = tab.dataset.category;
-      renderPosts();
-    });
+  els.categoryTabs.addEventListener('click', e => {
+    const tab = e.target.closest('.cat-tab');
+    if (!tab) return;
+    els.categoryTabs.querySelectorAll('.cat-tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    state.currentCategory = tab.dataset.category;
+    renderPosts();
   });
 
   // 檢視模式切換 (直式瀑布流 / 橫式並排卡片 / 單欄列表)
