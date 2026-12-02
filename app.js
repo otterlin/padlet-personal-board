@@ -937,11 +937,11 @@ async function handleCreatePost(e) {
     if (state.gasUrl) {
       let driveVideoFileId = '';
 
-      // 若有上傳影片檔案：優先採用 Google Drive Resumable Upload (支援最高 100MB 直傳 + 即時進度條)
+      // 若有上傳影片檔案：優先採用 Google Drive Resumable Upload (支援最高 500MB 分塊直傳 + 即時進度條)
       if (videoFile) {
         if (els.videoUploadProgressWrap) {
           els.videoUploadProgressWrap.classList.remove('hidden');
-          els.videoUploadProgressBar.style.width = '5%';
+          els.videoUploadProgressBar.style.width = '2%';
           els.videoUploadProgressText.textContent = '正在建立 Google Drive 高速上傳通道...';
         }
 
@@ -954,7 +954,7 @@ async function handleCreatePost(e) {
         });
 
         if (initRes && initRes.status === 'ok' && initRes.uploadUrl) {
-          // 瀏覽器直接串流二進位檔案至 Google Drive (最高 100MB)
+          // 瀏覽器直接分塊串流二進位檔案至 Google Drive (最高 500MB)
           const uploadedDriveFile = await uploadFileViaResumableUrl(
             initRes.uploadUrl,
             videoFile,
@@ -978,7 +978,7 @@ async function handleCreatePost(e) {
           // 尚未更新新版 Apps Script 時的自動相容處理
           if (videoFile.size > 25 * 1024 * 1024) {
             throw new Error(
-              '此影片超過 25 MB，請管理員先至「後臺管理 → 🗄️ Google Sheet 資料庫」複製最新版 Apps Script 並重新部署「新版本」，即可啟用最高 100 MB 影片直傳功能！'
+              '此影片超過 25 MB，請管理員先至「後臺管理 → 🗄️ Google Sheet 資料庫」複製最新版 Apps Script 並重新部署「新版本」，即可啟用最高 500 MB 影片直傳功能！'
             );
           }
           if (els.videoUploadProgressText) {
@@ -1189,13 +1189,13 @@ function handleMediaFile(file) {
 }
 
 /**
- * 影片檔案讀取與預覽 (上限 100MB，不預先轉 Base64 避免佔用記憶體)
+ * 影片檔案讀取與預覽 (上限 500MB，不預先轉 Base64 避免佔用記憶體)
  */
 function handleVideoFile(file) {
-  const maxSizeBytes = 100 * 1024 * 1024;
+  const maxSizeBytes = 500 * 1024 * 1024;
   const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
   if (file.size > maxSizeBytes) {
-    showToast(`⚠️ 影片大小為 ${sizeMB} MB（超過直接上傳上限 100 MB），請改用「🎬 影片網址」貼上 YouTube 或 Google Drive 連結`);
+    showToast(`⚠️ 影片大小為 ${sizeMB} MB（超過直接上傳上限 500 MB），請改用「🎬 影片網址」貼上 YouTube 或 Google Drive 連結`);
     return;
   }
 
@@ -1214,44 +1214,109 @@ function handleVideoFile(file) {
 }
 
 /**
- * 透過 Google Drive Resumable Upload Session URL 由瀏覽器直傳二進位大檔 (最高 100MB)
+ * 透過 Google Drive Resumable Upload Session URL 由瀏覽器分塊直傳二進位大檔 (最高 500MB)
+ * 使用 16MB (256KB 的整數倍) 分塊續傳 + 斷線自動重試，確保大檔案穩定完成
  */
-function uploadFileViaResumableUrl(uploadUrl, file, onProgress) {
+async function uploadFileViaResumableUrl(uploadUrl, file, onProgress) {
+  const totalSize = file.size;
+  const chunkSize = 16 * 1024 * 1024; // 16 MB (exact multiple of 256 KB required by Google Drive API)
+  const totalMB = (totalSize / (1024 * 1024)).toFixed(1);
+
+  // 小於等於 16MB 時單次直傳最快
+  if (totalSize <= chunkSize) {
+    return await sendResumableChunk(uploadUrl, file, 0, totalSize, totalSize, file.type || 'video/mp4', (loaded) => {
+      if (typeof onProgress === 'function') {
+        const pct = Math.min(99, Math.round((loaded / totalSize) * 100));
+        onProgress(pct, (loaded / (1024 * 1024)).toFixed(1), totalMB);
+      }
+    }, false);
+  }
+
+  // 大於 16MB (最高 500MB) 採分塊續傳，每塊失敗自動重試最多 3 次
+  let offset = 0;
+  while (offset < totalSize) {
+    const end = Math.min(offset + chunkSize, totalSize);
+    const chunk = file.slice(offset, end);
+    let attempt = 0;
+    let chunkResult = null;
+
+    while (attempt < 3) {
+      attempt++;
+      try {
+        chunkResult = await sendResumableChunk(
+          uploadUrl,
+          chunk,
+          offset,
+          end,
+          totalSize,
+          file.type || 'video/mp4',
+          (chunkLoaded) => {
+            if (typeof onProgress === 'function') {
+              const overallLoaded = Math.min(totalSize, offset + chunkLoaded);
+              const pct = Math.min(99, Math.round((overallLoaded / totalSize) * 100));
+              onProgress(pct, (overallLoaded / (1024 * 1024)).toFixed(1), totalMB);
+            }
+          },
+          true
+        );
+        break;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        await new Promise(r => setTimeout(r, 1200 * attempt));
+      }
+    }
+
+    if (chunkResult && chunkResult.completed) {
+      if (typeof onProgress === 'function') {
+        onProgress(100, totalMB, totalMB);
+      }
+      return chunkResult.data;
+    }
+
+    offset = end;
+  }
+
+  throw new Error('影片分塊上傳未收到 Google Drive 完成回應');
+}
+
+function sendResumableChunk(uploadUrl, blobOrFile, start, end, totalSize, mimeType, onChunkProgress, useContentRange) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', uploadUrl, true);
-    xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+    xhr.setRequestHeader('Content-Type', mimeType || 'video/mp4');
+    if (useContentRange) {
+      xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${totalSize}`);
+    }
 
     xhr.upload.onprogress = e => {
-      if (e.lengthComputable && typeof onProgress === 'function') {
-        const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
-        const loadedMB = (e.loaded / (1024 * 1024)).toFixed(1);
-        const totalMB = (e.total / (1024 * 1024)).toFixed(1);
-        onProgress(pct, loadedMB, totalMB);
+      if (e.lengthComputable && typeof onChunkProgress === 'function') {
+        onChunkProgress(e.loaded);
       }
     };
 
     xhr.onload = () => {
+      // Google Drive 中間分塊成功會回傳 HTTP 308 (Resume Incomplete)
+      if (xhr.status === 308) {
+        resolve({ completed: false });
+        return;
+      }
       if (xhr.status >= 200 && xhr.status < 300) {
-        if (typeof onProgress === 'function') {
-          const totalMB = (file.size / (1024 * 1024)).toFixed(1);
-          onProgress(100, totalMB, totalMB);
-        }
         try {
-          resolve(JSON.parse(xhr.responseText || '{}'));
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          resolve(useContentRange ? { completed: true, data: parsed } : parsed);
         } catch (err) {
           reject(new Error('解析 Google Drive 上傳回傳結果失敗'));
         }
-      } else {
-        reject(new Error(`Google Drive 影片上傳失敗 (HTTP ${xhr.status})`));
+        return;
       }
+      reject(new Error(`Google Drive 影片上傳失敗 (HTTP ${xhr.status})`));
     };
 
     xhr.onerror = () => {
-      reject(new Error('網路連線中斷或跨域權限失敗，請確認網路並重試'));
+      reject(new Error('網路連線暫時中斷或跨域權限失敗'));
     };
 
-    xhr.send(file);
+    xhr.send(blobOrFile);
   });
 }
 
