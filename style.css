@@ -2815,3 +2815,34 @@ code {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+
+/* 100MB 影片直傳即時進度條 */
+.upload-progress-wrap {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.upload-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.upload-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #f59e0b, #ec4899, #e11d48);
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
+
+.upload-progress-text {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #be123c;
+  text-align: center;
+}
