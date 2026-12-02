@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261202" />
+  <link rel="stylesheet" href="style.css?v=20261202b" />
 </head>
 <body class="admin-body">
   <!-- 管理員登入鎖定畫面 -->
@@ -297,7 +297,14 @@
                 <input type="text" id="cfgBoardTitle" required />
               </div>
               <div class="form-group">
-                <label for="cfgBoardBg">🎨 預設背景主題</label>
+                <label for="cfgBoardAvatar">🎨 左上角牆面圖示 (Emoji)</label>
+                <input type="text" id="cfgBoardAvatar" value="🎨" maxlength="6" placeholder="例如：🎨、🌱、💌" />
+              </div>
+            </div>
+
+            <div class="form-row two-cols">
+              <div class="form-group">
+                <label for="cfgBoardBg">🖼️ 塗鴉牆背景主題</label>
                 <select id="cfgBoardBg">
                   <option value="bg-cork">經典軟木塞 (Cork)</option>
                   <option value="bg-dark">星空深色 (Dark)</option>
@@ -305,16 +312,60 @@
                   <option value="bg-grid">極簡方格 (Grid)</option>
                 </select>
               </div>
-            </div>
-
-            <div class="form-group">
-              <label for="cfgBoardSubtitle">📝 塗鴉牆副標題說明</label>
-              <input type="text" id="cfgBoardSubtitle" />
+              <div class="form-group">
+                <label for="cfgBoardSubtitle">📝 塗鴉牆副標題說明</label>
+                <input type="text" id="cfgBoardSubtitle" />
+              </div>
             </div>
 
             <div class="form-group">
               <label for="cfgAnnouncement">📢 頂部置頂公告橫幅 <span class="sub-label">(留空則不顯示公告列)</span></label>
               <input type="text" id="cfgAnnouncement" placeholder="例如：歡迎同學上傳本週專題作品！請記得填寫組別與姓名～" />
+            </div>
+
+            <hr class="divider" />
+            <h4>🖼️ 頂部廣告牆 / 主視覺看板圖案設定</h4>
+            <div class="banner-config-box">
+              <div class="banner-preview-frame hidden" id="cfgBannerPreviewWrap">
+                <img id="cfgBannerPreview" src="" alt="廣告牆預覽" />
+                <button type="button" class="remove-img-btn" id="cfgClearBannerBtn" title="移除廣告牆圖片">&times;</button>
+              </div>
+
+              <div class="form-row two-cols" style="margin-top: 10px;">
+                <div class="form-group" style="margin-bottom: 10px;">
+                  <label for="cfgBannerFile">📁 上傳廣告牆圖片檔案</label>
+                  <input type="file" id="cfgBannerFile" accept="image/*" />
+                </div>
+                <div class="form-group" style="margin-bottom: 10px;">
+                  <label for="cfgBannerHeight">📐 廣告牆顯示方式</label>
+                  <select id="cfgBannerHeight">
+                    <option value="auto">完整顯示原圖比例 (不裁切)</option>
+                    <option value="180px">精巧橫幅 (180px 滿版)</option>
+                    <option value="260px" selected>標準廣告牆 (260px 滿版)</option>
+                    <option value="360px">寬大看板 (360px 滿版)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row two-cols">
+                <div class="form-group" style="margin-bottom: 10px;">
+                  <label for="cfgBannerUrl">🌐 或貼上廣告牆圖片網址</label>
+                  <input type="url" id="cfgBannerUrl" placeholder="https://example.com/banner.jpg (留空則不顯示)" />
+                </div>
+                <div class="form-group" style="margin-bottom: 10px;">
+                  <label for="cfgBannerLink">🔗 點擊廣告牆跳轉網址 <span class="sub-label">(選填)</span></label>
+                  <input type="url" id="cfgBannerLink" placeholder="https://... (點擊廣告牆時開啟)" />
+                </div>
+              </div>
+
+              <div class="banner-presets-bar">
+                <span class="emoji-hint">✨ 精選範例圖案：</span>
+                <button type="button" class="prompt-chip banner-preset-btn" data-url="https://images.unsplash.com/photo-1513542789411-b6a5d4f31634?auto=format&fit=crop&w=1600&q=80">🎨 創意彩繪</button>
+                <button type="button" class="prompt-chip banner-preset-btn" data-url="https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?auto=format&fit=crop&w=1600&q=80">🌅 生命暖陽</button>
+                <button type="button" class="prompt-chip banner-preset-btn" data-url="https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&w=1600&q=80">🤝 校園共學</button>
+                <button type="button" class="prompt-chip banner-preset-btn" data-url="https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1600&q=80">⚙️ 創客科技</button>
+                <button type="button" class="prompt-chip banner-preset-btn" data-url="">🚫 關閉廣告牆</button>
+              </div>
             </div>
 
             <hr class="divider" />
@@ -518,6 +569,6 @@
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="admin.js?v=20261202"></script>
+  <script src="admin.js?v=20261202b"></script>
 </body>
 </html>
