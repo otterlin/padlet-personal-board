@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261202b" />
+  <link rel="stylesheet" href="style.css?v=20261202c" />
 </head>
 <body class="bg-cork">
   <!-- 頂部導覽列 -->
@@ -199,7 +199,7 @@
               <div class="drop-zone-content" id="dropZonePrompt">
                 <span class="drop-icon">📷 🎬</span>
                 <p>點擊選擇圖片或影片檔、拖曳檔案至此，或按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 貼上截圖</p>
-                <span class="drop-hint">支援 JPG / PNG / GIF 圖片與 MP4 / WebM / MOV 影片（最高支援 100MB）</span>
+                <span class="drop-hint">支援 JPG / PNG / GIF 圖片與 MP4 / WebM / MOV 影片（最高支援 500MB）</span>
               </div>
               <div class="image-preview-wrap hidden" id="imagePreviewWrap">
                 <img id="imagePreview" src="" alt="圖片預覽" />
@@ -221,7 +221,7 @@
 
           <div class="media-panel hidden" id="videoUrlPanel">
             <input type="url" id="postVideoUrl" placeholder="貼上 YouTube、Google Drive 影片連結，或 .mp4 影片網址" />
-            <span class="drop-hint" style="display:block; margin-top:5px;">💡 若影片超過 100MB，可先上傳至 YouTube 或 Google Drive 再貼上連結</span>
+            <span class="drop-hint" style="display:block; margin-top:5px;">💡 若影片超過 500MB，可先上傳至 YouTube 或 Google Drive 再貼上連結</span>
           </div>
 
           <div class="media-panel hidden" id="urlPanel">
@@ -340,6 +340,6 @@
   <!-- 頂部通知 Toast -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="app.js?v=20261202b"></script>
+  <script src="app.js?v=20261202c"></script>
 </body>
 </html>
