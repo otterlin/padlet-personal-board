@@ -50,6 +50,10 @@
           📋 <span>貼文審核與管理</span>
           <span class="nav-badge" id="navPendingBadge">0</span>
         </button>
+        <button class="nav-item" data-section="categories">
+          🏷️ <span>分類標籤管理</span>
+          <span class="nav-badge" id="navCatCountBadge">6</span>
+        </button>
         <button class="nav-item" data-section="comments">
           💬 <span>留言互動管理</span>
         </button>
@@ -174,7 +178,60 @@
         </div>
       </section>
 
-      <!-- 分頁 2：留言互動管理 -->
+      <!-- 分頁 2：分類標籤管理 (自訂新增/排序/修改/刪除標籤) -->
+      <section class="admin-section hidden" id="section-categories">
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>🏷️ 自訂塗鴉牆分類標籤管理</h3>
+            <p class="text-muted">在此新增、排序或移除前台顯示的分類標籤，變更會自動同步至 Google Sheet 與所有訪客的前台畫面！</p>
+          </div>
+
+          <!-- 新增標籤表單 -->
+          <form id="addCategoryForm" class="cat-add-box">
+            <div class="cat-add-row">
+              <div class="form-group" style="width: 110px; margin-bottom: 0;">
+                <label for="newCatIcon">圖示 Emoji</label>
+                <input type="text" id="newCatIcon" value="🏷️" maxlength="6" style="text-align:center; font-size:1.1rem;" />
+              </div>
+              <div class="form-group" style="flex: 1; margin-bottom: 0;">
+                <label for="newCatName">新標籤名稱 <span class="required">*</span></label>
+                <input type="text" id="newCatName" placeholder="例如：活動花絮、生命故事、課堂心得、專題成果..." maxlength="24" required />
+              </div>
+              <button type="submit" class="btn btn-primary" style="align-self: flex-end; height: 42px;">
+                ＋ 新增標籤並同步
+              </button>
+            </div>
+            <div class="emoji-quick-bar">
+              <span class="emoji-hint">快速選擇圖示：</span>
+              <button type="button" class="emoji-chip" data-emoji="🏷️">🏷️</button>
+              <button type="button" class="emoji-chip" data-emoji="💌">💌</button>
+              <button type="button" class="emoji-chip" data-emoji="🌱">🌱</button>
+              <button type="button" class="emoji-chip" data-emoji="🎬">🎬</button>
+              <button type="button" class="emoji-chip" data-emoji="📸">📸</button>
+              <button type="button" class="emoji-chip" data-emoji="📚">📚</button>
+              <button type="button" class="emoji-chip" data-emoji="✍️">✍️</button>
+              <button type="button" class="emoji-chip" data-emoji="🌟">🌟</button>
+              <button type="button" class="emoji-chip" data-emoji="🏆">🏆</button>
+              <button type="button" class="emoji-chip" data-emoji="🎉">🎉</button>
+              <button type="button" class="emoji-chip" data-emoji="❤️">❤️</button>
+              <button type="button" class="emoji-chip" data-emoji="🎨">🎨</button>
+              <button type="button" class="emoji-chip" data-emoji="🎵">🎵</button>
+              <button type="button" class="emoji-chip" data-emoji="💡">💡</button>
+            </div>
+          </form>
+
+          <div class="cat-list-header">
+            <h4>目前啟用的標籤列表（由上而下即為前台顯示順序）</h4>
+            <button type="button" class="btn btn-sm btn-ghost" id="resetCategoriesBtn">↺ 還原預設標籤</button>
+          </div>
+
+          <div id="adminCategoriesList" class="admin-cat-list">
+            <!-- 由 admin.js 動態渲染 -->
+          </div>
+        </div>
+      </section>
+
+      <!-- 分頁 3：留言互動管理 -->
       <section class="admin-section hidden" id="section-comments">
         <div class="panel-card">
           <div class="panel-header">
