@@ -18,6 +18,7 @@ const SETTINGS_SHEET_NAME = 'Settings';
 const DRIVE_FOLDER_ID = ''; // 可填入特定 Google Drive 資料夾 ID，留空則自動建立
 const AUTO_FOLDER_NAME = 'Padlet_塗鴉牆媒體庫';
 const DEFAULT_ADMIN_PIN = '1234'; // 預設管理員密碼，可透過後臺或在此修改
+const SCRIPT_VERSION = '3.0'; // v3.0: 支援 500MB Google Drive 分塊直傳、廣告牆上傳、自訂標籤
 
 /**
  * 取得或初始化貼文資料表
@@ -210,7 +211,7 @@ function doGet(e) {
     const settings = getBoardSettings();
     const lastRow = sheet.getLastRow();
     if (lastRow <= 1) {
-      return jsonResponse({ status: 'ok', posts: [], settings: settings });
+      return jsonResponse({ status: 'ok', version: SCRIPT_VERSION, posts: [], settings: settings });
     }
 
     const numCols = Math.max(15, sheet.getLastColumn());
@@ -250,7 +251,7 @@ function doGet(e) {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
-    return jsonResponse({ status: 'ok', posts: posts, settings: settings });
+    return jsonResponse({ status: 'ok', version: SCRIPT_VERSION, posts: posts, settings: settings });
   } catch (err) {
     return jsonResponse({ status: 'error', message: err.toString() });
   }
