@@ -18,7 +18,7 @@ const SETTINGS_SHEET_NAME = 'Settings';
 const DRIVE_FOLDER_ID = ''; // 可填入特定 Google Drive 資料夾 ID，留空則自動建立
 const AUTO_FOLDER_NAME = 'Padlet_塗鴉牆媒體庫';
 const DEFAULT_ADMIN_PIN = '1234'; // 預設管理員密碼，會寫入 Google Sheet Settings 工作表 adminPin 欄位
-const SCRIPT_VERSION = '3.1'; // v3.1: 新增 Google Sheet 後臺密碼驗證與儲存、500MB 影片直傳、廣告牆上傳、自訂標籤
+const SCRIPT_VERSION = '3.2'; // v3.2: 強化防他人刪除保護(ownerToken + adminPin)、Google Sheet 密碼驗證、500MB 影片直傳
 
 /**
  * 取得或初始化貼文資料表
@@ -42,20 +42,24 @@ function getOrCreateSheet() {
       'pinned',
       'commentsJson',
       'createdAt',
-      'status',   // 'approved' | 'pending' | 'hidden'
-      'videoUrl'  // 影片連結或 Google Drive 預覽嵌入網址
+      'status',    // 'approved' | 'pending' | 'hidden'
+      'videoUrl',  // 影片連結或 Google Drive 預覽嵌入網址
+      'ownerToken' // 原發文者私密驗證碼 (不回傳給前端，防止他人刪除貼文)
     ];
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#f3f4f6');
   } else {
-    // 確保第 14 欄 status 與第 15 欄 videoUrl 存在 (向下相容舊版試算表)
+    // 確保第 14 欄 status、第 15 欄 videoUrl、第 16 欄 ownerToken 存在 (向下相容舊版試算表)
     const lastCol = sheet.getLastColumn();
     if (lastCol < 14) {
       sheet.getRange(1, 14).setValue('status').setFontWeight('bold').setBackground('#f3f4f6');
     }
     if (lastCol < 15) {
       sheet.getRange(1, 15).setValue('videoUrl').setFontWeight('bold').setBackground('#f3f4f6');
+    }
+    if (lastCol < 16) {
+      sheet.getRange(1, 16).setValue('ownerToken').setFontWeight('bold').setBackground('#f3f4f6');
     }
   }
   return sheet;
@@ -161,6 +165,12 @@ function getAdminPinFromSheet() {
   sheet.appendRow(['adminPin', DEFAULT_ADMIN_PIN]);
   sheet.getRange(sheet.getLastRow(), 2).setNumberFormat('@').setValue(DEFAULT_ADMIN_PIN);
   return DEFAULT_ADMIN_PIN;
+}
+
+function isValidAdminPin(pin) {
+  const input = String(pin || '').trim();
+  if (!input) return false;
+  return input === getAdminPinFromSheet();
 }
 
 /**
@@ -418,14 +428,18 @@ function doPost(e) {
         JSON.stringify(newPost.comments),
         newPost.createdAt,
         newPost.status,
-        newPost.videoUrl
+        newPost.videoUrl,
+        String(payload.ownerToken || '')
       ]);
 
       return jsonResponse({ status: 'ok', post: newPost });
     }
 
-    // 2. 後臺儲存牆面全域設定 (支援直接上傳廣告牆圖片至 Google Drive)
+    // 2. 後臺儲存牆面全域設定 (僅管理員可操作)
     if (action === 'save_settings') {
+      if (!isValidAdminPin(payload.adminPin)) {
+        return jsonResponse({ status: 'error', message: '權限不足：僅管理員可修改牆面設定' });
+      }
       const settingsToSave = payload.settings || {};
       if (payload.bannerImageBase64) {
         const uploadedBannerUrl = saveBase64MediaToDrive(
@@ -442,8 +456,11 @@ function doPost(e) {
       return jsonResponse({ status: 'ok', settings: updated });
     }
 
-    // 3. 後臺批次刪除貼文
+    // 3. 後臺批次刪除貼文 (僅管理員可操作)
     if (action === 'batch_delete') {
+      if (!isValidAdminPin(payload.adminPin)) {
+        return jsonResponse({ status: 'error', message: '權限不足：僅管理員可批次刪除貼文' });
+      }
       const idsToDelete = Array.isArray(payload.ids) ? payload.ids.map(String) : [];
       const lastRow = sheet.getLastRow();
       let deletedCount = 0;
@@ -459,8 +476,11 @@ function doPost(e) {
       return jsonResponse({ status: 'ok', deletedCount: deletedCount });
     }
 
-    // 4. 後臺批次更新狀態 (審核通過 / 隱藏)
+    // 4. 後臺批次更新狀態 (僅管理員可操作)
     if (action === 'batch_status') {
+      if (!isValidAdminPin(payload.adminPin)) {
+        return jsonResponse({ status: 'error', message: '權限不足：僅管理員可變更貼文狀態' });
+      }
       const idsToUpdate = Array.isArray(payload.ids) ? payload.ids.map(String) : [];
       const targetStatus = payload.status || 'approved';
       const lastRow = sheet.getLastRow();
@@ -484,8 +504,11 @@ function doPost(e) {
       return jsonResponse({ status: 'error', message: '找不到該貼文 ID: ' + targetId });
     }
 
-    // 5. 後臺完整編輯貼文
+    // 5. 後臺完整編輯貼文 (僅管理員可操作)
     if (action === 'update') {
+      if (!isValidAdminPin(payload.adminPin)) {
+        return jsonResponse({ status: 'error', message: '權限不足：僅管理員可編輯他人貼文' });
+      }
       let imageUrl = payload.imageUrl !== undefined ? payload.imageUrl : sheet.getRange(rowIndex, 5).getValue();
       let videoUrl = payload.videoUrl !== undefined ? payload.videoUrl : sheet.getRange(rowIndex, 15).getValue();
 
@@ -513,8 +536,11 @@ function doPost(e) {
       return jsonResponse({ status: 'ok', id: targetId, imageUrl: imageUrl, videoUrl: videoUrl });
     }
 
-    // 6. 後臺刪除單則留言
+    // 6. 後臺刪除單則留言 (僅管理員可操作)
     if (action === 'delete_comment') {
+      if (!isValidAdminPin(payload.adminPin)) {
+        return jsonResponse({ status: 'error', message: '權限不足：僅管理員可刪除留言' });
+      }
       const commentId = String(payload.commentId || '');
       const rawComments = sheet.getRange(rowIndex, 12).getValue();
       let comments = [];
@@ -536,6 +562,9 @@ function doPost(e) {
     }
 
     if (action === 'pin') {
+      if (!isValidAdminPin(payload.adminPin)) {
+        return jsonResponse({ status: 'error', message: '權限不足：僅管理員可置頂貼文' });
+      }
       const currentPin = sheet.getRange(rowIndex, 11).getValue();
       const isPinned = currentPin === true || currentPin === 'TRUE' || currentPin === 'true';
       const nextPin = !isPinned;
@@ -563,6 +592,17 @@ function doPost(e) {
     }
 
     if (action === 'delete') {
+      const storedOwnerToken = String(sheet.getRange(rowIndex, 16).getValue() || '').trim();
+      const inputOwnerToken = String(payload.ownerToken || '').trim();
+      const isAdmin = isValidAdminPin(payload.adminPin);
+      const isOwner = storedOwnerToken !== '' && inputOwnerToken !== '' && inputOwnerToken === storedOwnerToken;
+
+      if (!isAdmin && !isOwner) {
+        return jsonResponse({
+          status: 'error',
+          message: '權限不足：別人無法刪除他人的貼文，僅原發文者本人或管理員可刪除！'
+        });
+      }
       sheet.deleteRow(rowIndex);
       return jsonResponse({ status: 'ok', id: targetId });
     }
