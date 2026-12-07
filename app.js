@@ -12,7 +12,8 @@ const STORAGE_KEYS = {
   LOCAL_POSTS: 'padlet_personal_local_posts',
   BOARD_META: 'padlet_personal_board_meta',
   LIKED_IDS: 'padlet_personal_liked_ids',
-  LAST_AUTHOR: 'padlet_personal_last_author'
+  LAST_AUTHOR: 'padlet_personal_last_author',
+  MY_POST_TOKENS: 'padlet_personal_my_post_tokens'
 };
 
 // 自動將舊版快取網址遷移至最新 v3.0 部署網址
@@ -140,6 +141,7 @@ const state = {
   uploadedVideoMime: '',
   uploadedVideoObjectUrl: '',
   likedPostIds: new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.LIKED_IDS) || '[]')),
+  myPostTokens: JSON.parse(localStorage.getItem(STORAGE_KEYS.MY_POST_TOKENS) || '{}'),
   boardSettings: {
     boardAvatar: '🎨',
     allowPosting: true,
@@ -679,9 +681,10 @@ function createCardElement(post) {
   const avatarChar = authorName.trim().charAt(0).toUpperCase();
   const formattedTime = formatRelativeTime(post.createdAt);
   const isLiked = state.likedPostIds.has(post.id);
+  const isMyPost = Boolean(state.myPostTokens && state.myPostTokens[post.id]);
   const comments = Array.isArray(post.comments) ? post.comments : [];
 
-  // 頂部作者與工具列
+  // 頂部作者與工具列 (別人無法刪除或取消置頂他人的版面卡片，僅原發文者可刪除自己的貼文)
   const topBar = document.createElement('div');
   topBar.className = 'card-top-bar';
   topBar.innerHTML = `
@@ -694,20 +697,20 @@ function createCardElement(post) {
     </div>
     <div class="card-badges">
       <span class="category-pill">${escapeHtml(post.category || '一般')}</span>
+      ${post.pinned ? '<span class="pin-indicator" title="管理員置頂貼文">📌</span>' : ''}
       <button class="pin-btn play-from-here-btn" title="從此貼文開始簡報播放">
         ▶️
       </button>
-      <button class="pin-btn ${post.pinned ? 'pinned' : ''}" title="${post.pinned ? '取消置頂' : '置頂貼文'}">
-        📌
-      </button>
-      <button class="delete-btn" title="刪除貼文">🗑️</button>
+      ${isMyPost ? '<button class="delete-btn" title="刪除我發布的貼文">🗑️</button>' : ''}
     </div>
   `;
 
-  // 綁定單卡播放、置頂與刪除事件
+  // 綁定單卡播放與本人刪除事件
   topBar.querySelector('.play-from-here-btn').addEventListener('click', () => openSlideshow(post.id));
-  topBar.querySelectorAll('.pin-btn')[1].addEventListener('click', () => handleTogglePin(post.id));
-  topBar.querySelector('.delete-btn').addEventListener('click', () => handleDeletePost(post.id));
+  const deleteBtn = topBar.querySelector('.delete-btn');
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', () => handleDeletePost(post.id));
+  }
   article.appendChild(topBar);
 
   // 卡片主體
@@ -919,6 +922,7 @@ async function handleCreatePost(e) {
   }
 
   const tempId = 'post_' + Date.now();
+  const ownerToken = 'tok_' + Math.random().toString(36).slice(2, 12) + '_' + Date.now();
   const initialStatus = state.boardSettings.requireApproval === true ? 'pending' : 'approved';
   const newPost = {
     id: tempId,
@@ -932,7 +936,7 @@ async function handleCreatePost(e) {
     color: state.selectedColor,
     category,
     likes: 0,
-    pinned,
+    pinned: false,
     comments: [],
     createdAt: new Date().toISOString(),
     status: initialStatus
@@ -1007,6 +1011,7 @@ async function handleCreatePost(e) {
       const payload = {
         action: 'create',
         ...newPost,
+        ownerToken: ownerToken,
         driveVideoFileId: driveVideoFileId || '',
         videoUrl: videoFile ? '' : videoUrl,
         imageUrl: imageBase64 || videoFile ? '' : imageUrl,
@@ -1048,6 +1053,8 @@ async function handleCreatePost(e) {
           }
         }
 
+        state.myPostTokens[savedPost.id] = ownerToken;
+        localStorage.setItem(STORAGE_KEYS.MY_POST_TOKENS, JSON.stringify(state.myPostTokens));
         state.posts.unshift(savedPost);
         showToast(
           savedPost.status === 'pending'
@@ -1062,6 +1069,8 @@ async function handleCreatePost(e) {
         throw new Error((res && res.message) || '寫入雲端失敗');
       }
     } else {
+      state.myPostTokens[newPost.id] = ownerToken;
+      localStorage.setItem(STORAGE_KEYS.MY_POST_TOKENS, JSON.stringify(state.myPostTokens));
       state.posts.unshift(newPost);
       showToast(
         initialStatus === 'pending'
@@ -1171,23 +1180,39 @@ async function handleAddComment(postId, text) {
 }
 
 /**
- * 刪除貼文處理
+ * 刪除貼文處理 (僅限原發文者本人可刪除自己的貼文，別人無法刪除他人版面)
  */
 async function handleDeletePost(postId) {
-  if (!confirm('確定要刪除這則貼文嗎？')) return;
-
-  state.posts = state.posts.filter(p => p.id !== postId);
-  localStorage.setItem(STORAGE_KEYS.LOCAL_POSTS, JSON.stringify(state.posts));
-  renderPosts();
-  showToast('🗑️ 已刪除貼文');
+  const ownerToken = state.myPostTokens && state.myPostTokens[postId];
+  if (!ownerToken) {
+    showToast('🔒 無法刪除他人的貼文（僅原發文者或管理員可刪除）');
+    return;
+  }
+  if (!confirm('確定要刪除你自己發布的這則貼文嗎？')) return;
 
   if (state.gasUrl) {
+    setLoading(true);
     try {
-      await sendGasPost({ action: 'delete', id: postId });
+      const res = await sendGasPost({ action: 'delete', id: postId, ownerToken });
+      if (res && res.status === 'error') {
+        showToast('🔒 ' + (res.message || '權限不足，無法刪除此貼文'));
+        return;
+      }
     } catch (err) {
       console.warn('刪除同步失敗', err);
+      showToast('⚠️ 雲端刪除失敗，請稍後再試');
+      return;
+    } finally {
+      setLoading(false);
     }
   }
+
+  state.posts = state.posts.filter(p => p.id !== postId);
+  delete state.myPostTokens[postId];
+  localStorage.setItem(STORAGE_KEYS.MY_POST_TOKENS, JSON.stringify(state.myPostTokens));
+  safeSaveLocalPosts(state.posts);
+  renderPosts();
+  showToast('🗑️ 已刪除你的貼文');
 }
 
 /**
