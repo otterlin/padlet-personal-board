@@ -16,9 +16,9 @@
       <div class="board-avatar" id="boardAvatar">🎨</div>
       <div class="board-title-group">
         <div class="board-title-row">
-          <h1 id="boardTitle" contenteditable="true" spellcheck="false" title="點擊可直接修改牆面標題">我的個人靈感塗鴉牆</h1>
+          <h1 id="boardTitle">我的個人靈感塗鴉牆</h1>
         </div>
-        <p id="boardSubtitle" contenteditable="true" spellcheck="false" title="點擊可直接修改副標題">隨時記錄靈感、分享圖片與好站連結</p>
+        <p id="boardSubtitle">隨時記錄靈感、分享圖片與好站連結</p>
       </div>
     </div>
 
@@ -252,11 +252,8 @@
             </div>
           </div>
           <div class="form-group pin-checkbox-group">
-            <label class="checkbox-label">
-              <input type="checkbox" id="postPinned" />
-              <span>📌 置頂這則貼文</span>
-            </label>
-            <label class="checkbox-label" style="margin-left: 12px;" title="開啟後，選完圖片或貼上截圖就會直接自動發布到牆上">
+            <input type="checkbox" id="postPinned" hidden />
+            <label class="checkbox-label" title="開啟後，選完圖片或貼上截圖就會直接自動發布到牆上">
               <input type="checkbox" id="autoPublishToggle" checked />
               <span>⚡ 上傳圖片後自動立即Po文</span>
             </label>
@@ -340,6 +337,6 @@
   <!-- 頂部通知 Toast -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="app.js?v=20261202e"></script>
+  <script src="app.js?v=20261207b"></script>
 </body>
 </html>
