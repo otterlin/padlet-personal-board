@@ -15,7 +15,7 @@
     <div class="admin-login-card">
       <div class="login-icon">🛡️</div>
       <h2>塗鴉牆後臺管理系統</h2>
-      <p>請輸入管理員密碼以進入後臺控制台</p>
+      <p>請輸入管理員密碼以進入後臺控制台<br /><small style="color:#64748b;">密碼儲存於 Google Sheet <code>Settings</code> 工作表的 <code>adminPin</code> 欄位</small></p>
       <form id="loginForm">
         <input
           type="password"
@@ -24,8 +24,8 @@
           required
           autocomplete="current-password"
         />
-        <div class="login-error hidden" id="loginError">❌ 密碼錯誤，請重新輸入（預設密碼為 1234）</div>
-        <button type="submit" class="btn btn-primary btn-block">🔓 登入後臺</button>
+        <div class="login-error hidden" id="loginError">❌ 密碼錯誤，請確認 Google Sheet 中 Settings 的 adminPin 密碼</div>
+        <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">🔓 登入後臺</button>
       </form>
       <div class="login-footer">
         <a href="index.html">← 返回前台塗鴉牆</a>
@@ -398,11 +398,11 @@
             </div>
 
             <hr class="divider" />
-            <h4>🔑 後臺管理員密碼設定</h4>
+            <h4>🔑 後臺管理員密碼設定（儲存於 Google Sheet）</h4>
             <div class="form-row two-cols">
               <div class="form-group">
-                <label for="cfgNewPin">修改後臺管理密碼 <span class="sub-label">(留空則維持原密碼)</span></label>
-                <input type="password" id="cfgNewPin" placeholder="輸入新密碼..." />
+                <label for="cfgNewPin">修改後臺管理密碼 <span class="sub-label">(將同步寫入 Google Sheet <code>Settings → adminPin</code>，留空則不變更)</span></label>
+                <input type="password" id="cfgNewPin" placeholder="輸入新密碼（支援數字或英文字母）..." />
               </div>
             </div>
 
@@ -569,6 +569,6 @@
   <!-- Toast 通知 -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="admin.js?v=20261202e"></script>
+  <script src="admin.js?v=20261207"></script>
 </body>
 </html>
