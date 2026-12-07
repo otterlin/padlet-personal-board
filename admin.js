@@ -207,16 +207,71 @@ function getSavedPin() {
 }
 
 function bindAuthEvents() {
-  els.loginForm.addEventListener('submit', e => {
+  els.loginForm.addEventListener('submit', async e => {
     e.preventDefault();
     const inputPin = els.adminPinInput.value.trim();
-    if (inputPin === getSavedPin()) {
-      sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
-      els.loginError.classList.add('hidden');
-      unlockDashboard();
-    } else {
-      els.loginError.classList.remove('hidden');
-      els.adminPinInput.select();
+    if (!inputPin) return;
+
+    const submitBtn = document.getElementById('loginSubmitBtn');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '⏳ 驗證 Google Sheet 密碼中...';
+    }
+    els.loginError.classList.add('hidden');
+
+    try {
+      if (state.gasUrl) {
+        const res = await sendGasPost({
+          action: 'verify_admin_pin',
+          pin: inputPin
+        });
+
+        // 若後端已更新至 v3.1，直接以 Google Sheet 的 adminPin 驗證結果為準
+        if (res && res.status === 'ok' && typeof res.valid === 'boolean') {
+          if (res.valid) {
+            localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, inputPin);
+            sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
+            els.loginError.classList.add('hidden');
+            unlockDashboard();
+          } else {
+            els.loginError.textContent = '❌ 密碼錯誤，請確認 Google Sheet 中 Settings 的 adminPin 密碼';
+            els.loginError.classList.remove('hidden');
+            els.adminPinInput.select();
+          }
+          return;
+        }
+      }
+
+      // 向下相容：若尚未更新至 v3.1 或處於離線模式，退回本機快取密碼比對
+      if (inputPin === getSavedPin()) {
+        sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
+        els.loginError.classList.add('hidden');
+        unlockDashboard();
+        if (state.gasUrl) {
+          showToast('ℹ️ 已登入（若要改由 Google Sheet 即時驗證密碼，請更新部署 v3.1 Apps Script）');
+        }
+      } else {
+        els.loginError.textContent = '❌ 密碼錯誤，請重新輸入（預設密碼為 1234）';
+        els.loginError.classList.remove('hidden');
+        els.adminPinInput.select();
+      }
+    } catch (err) {
+      // 網路異常時允許本機備援登入
+      if (inputPin === getSavedPin()) {
+        sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
+        els.loginError.classList.add('hidden');
+        unlockDashboard();
+        showToast('⚠️ 無法連線驗證雲端密碼，暫以本機模式登入');
+      } else {
+        els.loginError.textContent = '❌ 驗證失敗或密碼錯誤，請確認網路與密碼';
+        els.loginError.classList.remove('hidden');
+        els.adminPinInput.select();
+      }
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '🔓 登入後臺';
+      }
     }
   });
 
@@ -1311,12 +1366,17 @@ function bindSettingsAndDbEvents() {
     if (state.gasUrl) {
       setLoading(true);
       try {
+        const settingsPayload = {
+          ...state.boardSettings,
+          categoriesJson: JSON.stringify(state.categories)
+        };
+        if (newPin) {
+          // 同步將新管理員密碼寫入 Google Sheet Settings 工作表的 adminPin 欄位
+          settingsPayload.adminPin = newPin;
+        }
         const res = await sendGasPost({
           action: 'save_settings',
-          settings: {
-            ...state.boardSettings,
-            categoriesJson: JSON.stringify(state.categories)
-          },
+          settings: settingsPayload,
           bannerImageBase64: isUploadedPending ? state.bannerUploadedBase64 : '',
           bannerImageName: state.bannerUploadedName || '',
           bannerImageMimeType: 'image/jpeg'
@@ -1329,7 +1389,11 @@ function bindSettingsAndDbEvents() {
         state.bannerUploadedBase64 = '';
         state.bannerUploadedSmallBase64 = '';
         if (els.cfgBannerFile) els.cfgBannerFile.value = '';
-        showToast('✅ 牆面與廣告牆設定已儲存並同步至雲端！');
+        showToast(
+          newPin
+            ? '✅ 牆面設定與新管理員密碼已同步儲存至 Google Sheet！'
+            : '✅ 牆面與廣告牆設定已儲存並同步至雲端！'
+        );
       } catch (err) {
         showToast('✅ 牆面設定已儲存於本機');
       } finally {
@@ -1357,12 +1421,15 @@ function bindSettingsAndDbEvents() {
       const data = await res.json();
       if (data && data.status === 'ok') {
         const ver = data.version || '舊版 (v1/v2)';
-        if (data.version === '3.0') {
+        if (data.version === '3.1') {
           els.adminGasTestMsg.style.color = '#16a34a';
-          els.adminGasTestMsg.textContent = `✅ 連線成功！後端版本 v${ver}（已啟用 500MB 影片直傳），目前共有 ${data.posts.length} 則貼文`;
+          els.adminGasTestMsg.textContent = `✅ 連線成功！後端版本 v${ver}（已啟用 Google Sheet 密碼驗證 + 500MB 影片直傳），目前共有 ${data.posts.length} 則貼文`;
+        } else if (data.version === '3.0') {
+          els.adminGasTestMsg.style.color = '#d97706';
+          els.adminGasTestMsg.textContent = `⚠️ 連線成功（v3.0，共有 ${data.posts.length} 則貼文），支援 500MB 影片直傳；若要啟用「Google Sheet 雲端密碼驗證」，請更新部署最新 v3.1 Apps Script！`;
         } else {
           els.adminGasTestMsg.style.color = '#d97706';
-          els.adminGasTestMsg.textContent = `⚠️ 連線成功（共有 ${data.posts.length} 則貼文），但偵測到後端仍為 ${ver}！請在 Apps Script 貼上新版後，點「部署 → 管理部署作業 → ✏️編輯 → 版本選『新版本』→ 部署」才會啟用 500MB 影片直傳！`;
+          els.adminGasTestMsg.textContent = `⚠️ 連線成功（共有 ${data.posts.length} 則貼文），但偵測到後端仍為 ${ver}！請在 Apps Script 貼上最新 v3.1 後，點「部署 → 管理部署作業 → ✏️編輯 → 版本選『新版本』→ 部署」！`;
         }
       } else {
         throw new Error('回應異常');
@@ -1457,10 +1524,10 @@ function bindSettingsAndDbEvents() {
       const res = await fetch('google-apps-script.gs?_t=' + Date.now(), { cache: 'no-store' });
       const code = await res.text();
       await navigator.clipboard.writeText(code);
-      const hasV3 = code.includes('init_resumable_upload');
+      const hasV31 = code.includes('verify_admin_pin');
       showToast(
-        hasV3
-          ? '📋 已複製最新 v3.0 程式碼（支援 500MB 影片直傳）！請至 Apps Script 貼上並選「管理部署作業 → 新版本」部署'
+        hasV31
+          ? '📋 已複製最新 v3.1 程式碼（支援 Google Sheet 密碼驗證 + 500MB 影片直傳）！請至 Apps Script 貼上並選「管理部署作業 → 新版本」部署'
           : '📋 已複製 google-apps-script.gs 程式碼！'
       );
     } catch (e) {
