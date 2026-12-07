@@ -17,8 +17,8 @@ const SHEET_NAME = 'Posts';
 const SETTINGS_SHEET_NAME = 'Settings';
 const DRIVE_FOLDER_ID = ''; // 可填入特定 Google Drive 資料夾 ID，留空則自動建立
 const AUTO_FOLDER_NAME = 'Padlet_塗鴉牆媒體庫';
-const DEFAULT_ADMIN_PIN = '1234'; // 預設管理員密碼，可透過後臺或在此修改
-const SCRIPT_VERSION = '3.0'; // v3.0: 支援 500MB Google Drive 分塊直傳、廣告牆上傳、自訂標籤
+const DEFAULT_ADMIN_PIN = '1234'; // 預設管理員密碼，會寫入 Google Sheet Settings 工作表 adminPin 欄位
+const SCRIPT_VERSION = '3.1'; // v3.1: 新增 Google Sheet 後臺密碼驗證與儲存、500MB 影片直傳、廣告牆上傳、自訂標籤
 
 /**
  * 取得或初始化貼文資料表
@@ -128,12 +128,39 @@ function saveBoardSettings(newSettings) {
     const k = keys[i];
     const v = String(newSettings[k]);
     if (keyRowMap[k]) {
-      sheet.getRange(keyRowMap[k], 2).setValue(v);
+      const cell = sheet.getRange(keyRowMap[k], 2);
+      if (k === 'adminPin') cell.setNumberFormat('@');
+      cell.setValue(v);
     } else {
       sheet.appendRow([k, v]);
+      if (k === 'adminPin') {
+        const newRow = sheet.getLastRow();
+        sheet.getRange(newRow, 2).setNumberFormat('@').setValue(v);
+      }
     }
   }
   return getBoardSettings();
+}
+
+/**
+ * 從 Google Sheet 的 Settings 工作表讀取管理員密碼 (adminPin)
+ */
+function getAdminPinFromSheet() {
+  const sheet = getOrCreateSettingsSheet();
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues();
+    for (let i = 0; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === 'adminPin') {
+        const pin = String(rows[i][1] || '').trim();
+        if (pin !== '') return pin;
+      }
+    }
+  }
+  // 若試算表中尚未建立 adminPin 列，自動補上預設值
+  sheet.appendRow(['adminPin', DEFAULT_ADMIN_PIN]);
+  sheet.getRange(sheet.getLastRow(), 2).setNumberFormat('@').setValue(DEFAULT_ADMIN_PIN);
+  return DEFAULT_ADMIN_PIN;
 }
 
 /**
@@ -267,6 +294,14 @@ function doPost(e) {
     const action = payload.action || 'create';
     const sheet = getOrCreateSheet();
     const settings = getBoardSettings();
+
+    // 驗證後臺管理員密碼 (直接與 Google Sheet Settings 工作表的 adminPin 欄位比對)
+    if (action === 'verify_admin_pin') {
+      const inputPin = String(payload.pin || '').trim();
+      const storedPin = getAdminPinFromSheet();
+      const isValid = inputPin !== '' && inputPin === storedPin;
+      return jsonResponse({ status: 'ok', valid: isValid, version: SCRIPT_VERSION });
+    }
 
     // 0. 初始化 Google Drive 大檔續傳工作階段 (支援最高 500MB 影片由瀏覽器分塊直傳 Google Drive)
     if (action === 'init_resumable_upload') {
