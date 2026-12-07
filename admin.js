@@ -11,7 +11,8 @@ const STORAGE_KEYS = {
   LOCAL_POSTS: 'padlet_personal_local_posts',
   BOARD_META: 'padlet_personal_board_meta',
   ADMIN_PIN: 'padlet_personal_admin_pin',
-  ADMIN_SESSION: 'padlet_personal_admin_unlocked'
+  ADMIN_SESSION: 'padlet_personal_admin_unlocked',
+  ADMIN_VERIFIED_PIN: 'padlet_personal_admin_verified_pin'
 };
 
 // 自動將舊版快取網址遷移至最新 v3.0 部署網址
@@ -206,6 +207,10 @@ function getSavedPin() {
   return localStorage.getItem(STORAGE_KEYS.ADMIN_PIN) || '1234';
 }
 
+function getActiveAdminPin() {
+  return sessionStorage.getItem(STORAGE_KEYS.ADMIN_VERIFIED_PIN) || getSavedPin();
+}
+
 function bindAuthEvents() {
   els.loginForm.addEventListener('submit', async e => {
     e.preventDefault();
@@ -230,6 +235,7 @@ function bindAuthEvents() {
         if (res && res.status === 'ok' && typeof res.valid === 'boolean') {
           if (res.valid) {
             localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, inputPin);
+            sessionStorage.setItem(STORAGE_KEYS.ADMIN_VERIFIED_PIN, inputPin);
             sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
             els.loginError.classList.add('hidden');
             unlockDashboard();
@@ -244,6 +250,7 @@ function bindAuthEvents() {
 
       // 向下相容：若尚未更新至 v3.1 或處於離線模式，退回本機快取密碼比對
       if (inputPin === getSavedPin()) {
+        sessionStorage.setItem(STORAGE_KEYS.ADMIN_VERIFIED_PIN, inputPin);
         sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
         els.loginError.classList.add('hidden');
         unlockDashboard();
@@ -258,6 +265,7 @@ function bindAuthEvents() {
     } catch (err) {
       // 網路異常時允許本機備援登入
       if (inputPin === getSavedPin()) {
+        sessionStorage.setItem(STORAGE_KEYS.ADMIN_VERIFIED_PIN, inputPin);
         sessionStorage.setItem(STORAGE_KEYS.ADMIN_SESSION, 'true');
         els.loginError.classList.add('hidden');
         unlockDashboard();
@@ -277,6 +285,7 @@ function bindAuthEvents() {
 
   els.logoutBtn.addEventListener('click', () => {
     sessionStorage.removeItem(STORAGE_KEYS.ADMIN_SESSION);
+    sessionStorage.removeItem(STORAGE_KEYS.ADMIN_VERIFIED_PIN);
     els.adminApp.classList.add('hidden');
     els.loginOverlay.classList.remove('hidden');
     els.adminPinInput.value = '';
@@ -370,10 +379,14 @@ function showToast(msg) {
 }
 
 async function sendGasPost(payload) {
+  const bodyPayload = {
+    adminPin: getActiveAdminPin(),
+    ...payload
+  };
   const res = await fetch(state.gasUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(bodyPayload)
   });
   return await res.json();
 }
@@ -1357,7 +1370,6 @@ function bindSettingsAndDbEvents() {
 
     const newPin = els.cfgNewPin.value.trim();
     if (newPin) {
-      localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, newPin);
       els.cfgNewPin.value = '';
     }
 
@@ -1382,9 +1394,16 @@ function bindSettingsAndDbEvents() {
           bannerImageMimeType: 'image/jpeg'
         });
         if (res && res.status === 'ok' && res.settings) {
+          if (newPin) {
+            localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, newPin);
+            sessionStorage.setItem(STORAGE_KEYS.ADMIN_VERIFIED_PIN, newPin);
+          }
           state.boardSettings = { ...state.boardSettings, ...res.settings };
           saveMetaToLocal(state.boardSettings);
           populateSettingsForm();
+        } else if (res && res.status === 'error') {
+          showToast('❌ ' + (res.message || '儲存失敗，請重新登入後臺'));
+          return;
         }
         state.bannerUploadedBase64 = '';
         state.bannerUploadedSmallBase64 = '';
@@ -1421,12 +1440,12 @@ function bindSettingsAndDbEvents() {
       const data = await res.json();
       if (data && data.status === 'ok') {
         const ver = data.version || '舊版 (v1/v2)';
-        if (data.version === '3.1') {
+        if (data.version === '3.2') {
           els.adminGasTestMsg.style.color = '#16a34a';
-          els.adminGasTestMsg.textContent = `✅ 連線成功！後端版本 v${ver}（已啟用 Google Sheet 密碼驗證 + 500MB 影片直傳），目前共有 ${data.posts.length} 則貼文`;
-        } else if (data.version === '3.0') {
+          els.adminGasTestMsg.textContent = `✅ 連線成功！後端版本 v${ver}（已啟用防他人刪除保護 + Google Sheet 密碼驗證 + 500MB 影片直傳），目前共有 ${data.posts.length} 則貼文`;
+        } else if (data.version === '3.1' || data.version === '3.0') {
           els.adminGasTestMsg.style.color = '#d97706';
-          els.adminGasTestMsg.textContent = `⚠️ 連線成功（v3.0，共有 ${data.posts.length} 則貼文），支援 500MB 影片直傳；若要啟用「Google Sheet 雲端密碼驗證」，請更新部署最新 v3.1 Apps Script！`;
+          els.adminGasTestMsg.textContent = `⚠️ 連線成功（v${ver}，共有 ${data.posts.length} 則貼文）；若要啟用完整「伺服器端防他人刪除保護 + Google Sheet 密碼驗證」，請更新部署最新 v3.2 Apps Script！`;
         } else {
           els.adminGasTestMsg.style.color = '#d97706';
           els.adminGasTestMsg.textContent = `⚠️ 連線成功（共有 ${data.posts.length} 則貼文），但偵測到後端仍為 ${ver}！請在 Apps Script 貼上最新 v3.1 後，點「部署 → 管理部署作業 → ✏️編輯 → 版本選『新版本』→ 部署」！`;
@@ -1524,10 +1543,10 @@ function bindSettingsAndDbEvents() {
       const res = await fetch('google-apps-script.gs?_t=' + Date.now(), { cache: 'no-store' });
       const code = await res.text();
       await navigator.clipboard.writeText(code);
-      const hasV31 = code.includes('verify_admin_pin');
+      const hasV32 = code.includes('ownerToken') && code.includes('verify_admin_pin');
       showToast(
-        hasV31
-          ? '📋 已複製最新 v3.1 程式碼（支援 Google Sheet 密碼驗證 + 500MB 影片直傳）！請至 Apps Script 貼上並選「管理部署作業 → 新版本」部署'
+        hasV32
+          ? '📋 已複製最新 v3.2 程式碼（防他人刪除保護 + Google Sheet 密碼驗證 + 500MB 影片直傳）！請至 Apps Script 貼上並選「管理部署作業 → 新版本」部署'
           : '📋 已複製 google-apps-script.gs 程式碼！'
       );
     } catch (e) {
